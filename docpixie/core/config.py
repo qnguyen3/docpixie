@@ -1,6 +1,9 @@
 """
-DocPixie Configuration
-Simplified version of production config without embedding/vector DB settings
+Configuration for the DocPixie application.
+
+This module defines the `DocPixieConfig` dataclass, which centralizes all
+the configuration options for the application. It includes settings for
+document processing, storage, AI providers, and the RAG agent.
 """
 
 import os
@@ -11,103 +14,111 @@ from pathlib import Path
 
 @dataclass
 class DocPixieConfig:
-    """DocPixie configuration with sensible defaults"""
+    """
+    A dataclass for storing DocPixie configuration, with sensible defaults.
 
-    # Document Processing with PyMuPDF
-    pdf_render_scale: float = 2.0  # Higher scale = better quality, larger files
+    This class provides a centralized way to manage all configuration settings.
+    It can be instantiated with default values, and can also load settings
+    from environment variables or a dictionary.
+
+    Attributes:
+        pdf_render_scale: The scale factor for rendering PDF pages. Higher
+            values result in better quality but larger files.
+        pdf_max_image_size: The maximum dimensions for rendered PDF page images.
+        jpeg_quality: The quality setting for JPEG images (1-100).
+        thumbnail_size: The dimensions for generated page thumbnails.
+        vision_detail: The level of detail for vision model analysis.
+        storage_type: The type of storage backend to use ('local', 'memory').
+        local_storage_path: The file path for the local storage backend.
+        provider: The AI provider to use ('openai', 'anthropic', 'openrouter').
+        model: The primary language model for all operations.
+        vision_model: The vision-capable model for multimodal analysis.
+        openai_api_key: The API key for OpenAI.
+        anthropic_api_key: The API key for Anthropic.
+        openrouter_api_key: The API key for OpenRouter.
+        max_agent_iterations: The maximum number of adaptive planning
+            iterations for the agent.
+        max_pages_per_task: The maximum number of pages to analyze per task.
+        max_tasks_per_plan: The maximum number of tasks in the initial plan.
+        max_conversation_turns: The number of conversation turns before
+            summarization is triggered.
+        turns_to_summarize: The number of initial turns to include in a summary.
+        turns_to_keep_full: The number of recent turns to keep in full.
+        log_level: The logging level for the application.
+        log_requests: Whether to log API requests.
+    """
+
+    # Document Processing
+    pdf_render_scale: float = 2.0
     pdf_max_image_size: Tuple[int, int] = (1200, 1200)
     jpeg_quality: int = 90
-    thumbnail_size: Tuple[int, int] = (256, 256)  # For quick page selection
+    thumbnail_size: Tuple[int, int] = (256, 256)
 
     # Processing settings
-    vision_detail: str = "high"  # Use full resolution for best quality
+    vision_detail: str = "high"
 
     # Storage
-    storage_type: str = "local"  # local, memory, s3
+    storage_type: str = "local"
     local_storage_path: str = "./docpixie_data"
 
-    # AI Provider Settings (Provider-agnostic)
-    provider: str = "openai"  # openai, anthropic, openrouter
-    model: str = "gpt-4o"  # Primary model for all operations
-    vision_model: str = "gpt-4o"  # Vision model for multimodal analysis
+    # AI Provider Settings
+    provider: str = "openai"
+    model: str = "gpt-4o"
+    vision_model: str = "gpt-4o"
 
-    # API keys loaded from environment variables only
+    # API keys
     openai_api_key: Optional[str] = None
     anthropic_api_key: Optional[str] = None
     openrouter_api_key: Optional[str] = None
 
     # Agent Settings
-    max_agent_iterations: int = 5  # Maximum adaptive planning iterations
-    max_pages_per_task: int = 6    # Maximum pages to analyze per task
-    max_tasks_per_plan: int = 4    # Maximum tasks in initial plan
+    max_agent_iterations: int = 5
+    max_pages_per_task: int = 6
+    max_tasks_per_plan: int = 4
 
-    # Conversation Processing Settings
-    max_conversation_turns: int = 8  # When to start summarizing conversation
-    turns_to_summarize: int = 5      # How many turns to summarize
-    turns_to_keep_full: int = 3      # How many recent turns to keep in full
+    # Conversation Processing
+    max_conversation_turns: int = 8
+    turns_to_summarize: int = 5
+    turns_to_keep_full: int = 3
 
     # Logging
     log_level: str = "INFO"
     log_requests: bool = False
 
     def __post_init__(self):
-        """Initialize and validate configuration"""
-        # Create storage directory if it doesn't exist
+        """Initializes and validates the configuration after instantiation."""
         if self.storage_type == "local":
             Path(self.local_storage_path).mkdir(parents=True, exist_ok=True)
 
-        # Load API keys from environment if not provided
-        if not self.openai_api_key:
-            self.openai_api_key = os.getenv("OPENAI_API_KEY")
+        self.openai_api_key = self.openai_api_key or os.getenv("OPENAI_API_KEY")
+        self.anthropic_api_key = self.anthropic_api_key or os.getenv("ANTHROPIC_API_KEY")
+        self.openrouter_api_key = self.openrouter_api_key or os.getenv("OPENROUTER_API_KEY")
 
-        if not self.anthropic_api_key:
-            self.anthropic_api_key = os.getenv("ANTHROPIC_API_KEY")
-
-        if not self.openrouter_api_key:
-            self.openrouter_api_key = os.getenv("OPENROUTER_API_KEY")
-
-        # Set provider-specific default models if using defaults
         self._set_provider_defaults()
+        self._validate()
 
-        # Skip validation with test API keys (for testing)
-        if self.openai_api_key != "test-key" and self.anthropic_api_key != "test-key" and self.openrouter_api_key != "test-key":
-            # Validate required settings based on provider
-            if self.provider == "openai" and not self.openai_api_key:
-                raise ValueError("OpenAI API key is required when using OpenAI provider")
-
-            if self.provider == "anthropic" and not self.anthropic_api_key:
-                raise ValueError("Anthropic API key is required when using Anthropic provider")
-
-            if self.provider == "openrouter" and not self.openrouter_api_key:
-                raise ValueError("OpenRouter API key is required when using OpenRouter provider")
-
-        # Validate image settings
+    def _validate(self):
+        """Performs validation of the configuration settings."""
+        if self.provider == "openai" and not self.openai_api_key:
+            raise ValueError("OpenAI API key is required for the OpenAI provider.")
+        if self.provider == "anthropic" and not self.anthropic_api_key:
+            raise ValueError("Anthropic API key is required for the Anthropic provider.")
+        if self.provider == "openrouter" and not self.openrouter_api_key:
+            raise ValueError("OpenRouter API key is required for the OpenRouter provider.")
         if self.pdf_render_scale <= 0:
-            raise ValueError("PDF render scale must be positive")
-
-        if self.jpeg_quality < 1 or self.jpeg_quality > 100:
-            raise ValueError("JPEG quality must be between 1 and 100")
+            raise ValueError("PDF render scale must be a positive number.")
+        if not 1 <= self.jpeg_quality <= 100:
+            raise ValueError("JPEG quality must be between 1 and 100.")
 
     def _set_provider_defaults(self):
-        """Set appropriate default models based on provider"""
+        """Sets default models based on the selected provider, if not already set."""
         provider_defaults = {
-            "openai": {
-                "model": "gpt-4o",
-                "vision_model": "gpt-4o"
-            },
-            "anthropic": {
-                "model": "claude-3-opus-20240229",
-                "vision_model": "claude-3-opus-20240229"
-            },
-            "openrouter": {
-                "model": "openai/gpt-4o",
-                "vision_model": "openai/gpt-4o"
-            }
+            "openai": {"model": "gpt-4o", "vision_model": "gpt-4o"},
+            "anthropic": {"model": "claude-3-opus-20240229", "vision_model": "claude-3-opus-20240229"},
+            "openrouter": {"model": "openai/gpt-4o", "vision_model": "openai/gpt-4o"}
         }
-
         if self.provider in provider_defaults:
             defaults = provider_defaults[self.provider]
-            # Only update if still using OpenAI defaults (means user didn't specify custom models)
             if self.model == "gpt-4o":
                 self.model = defaults["model"]
             if self.vision_model == "gpt-4o":
@@ -115,52 +126,32 @@ class DocPixieConfig:
 
     @classmethod
     def from_dict(cls, config_dict: Dict[str, Any]) -> 'DocPixieConfig':
-        """Create config from dictionary"""
+        """Creates a `DocPixieConfig` instance from a dictionary."""
         return cls(**config_dict)
 
     @classmethod
     def from_env(cls) -> 'DocPixieConfig':
-        """Create config from environment variables"""
+        """Creates a `DocPixieConfig` instance from environment variables."""
         config_dict = {}
-
-        # Map environment variables to config fields
         env_mapping = {
             'DOCPIXIE_PROVIDER': 'provider',
             'DOCPIXIE_STORAGE_PATH': 'local_storage_path',
-            'DOCPIXIE_JPEG_QUALITY': 'jpeg_quality',
+            'DOCPIXIE_JPEG_QUALITY': ('jpeg_quality', int),
             'DOCPIXIE_LOG_LEVEL': 'log_level',
         }
-
-        for env_var, config_field in env_mapping.items():
-            value = os.getenv(env_var)
-            if value is not None:
-                # Convert string values to appropriate types
-                if config_field in ['jpeg_quality']:
-                    config_dict[config_field] = int(value)
-                elif config_field in ['enable_cache']:
-                    config_dict[config_field] = value.lower() in ('true', '1', 'yes')
+        for env_var, field_info in env_mapping.items():
+            if (value := os.getenv(env_var)) is not None:
+                if isinstance(field_info, tuple):
+                    field, type_cast = field_info
+                    config_dict[field] = type_cast(value)
                 else:
-                    config_dict[config_field] = value
-
+                    config_dict[field_info] = value
         return cls(**config_dict)
 
     def get_query_config(self) -> Dict[str, Any]:
-        """Get configuration for query processing"""
-        return {
-            'vision_detail': self.vision_detail,
-            'model': self.model
-        }
+        """Returns a dictionary of settings relevant to query processing."""
+        return {'vision_detail': self.vision_detail, 'model': self.model}
 
     def validate_provider_config(self) -> None:
-        """Validate provider-specific configuration"""
-        if self.provider == "openai":
-            if not self.openai_api_key:
-                raise ValueError("OpenAI API key is required")
-        elif self.provider == "anthropic":
-            if not self.anthropic_api_key:
-                raise ValueError("Anthropic API key is required")
-        elif self.provider == "openrouter":
-            if not self.openrouter_api_key:
-                raise ValueError("OpenRouter API key is required")
-        else:
-            raise ValueError(f"Unsupported provider: {self.provider}")
+        """Validates that the required configuration for the selected provider is present."""
+        self._validate()

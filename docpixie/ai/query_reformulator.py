@@ -1,5 +1,9 @@
 """
-Query Reformulator - Creates optimized search queries from conversation context
+Query Reformulator for creating optimized search queries.
+
+This module provides the `QueryReformulator` class, which takes a user's
+query and the conversation context to create a new, standalone query that is
+optimized for document retrieval.
 """
 
 import json
@@ -15,16 +19,30 @@ logger = logging.getLogger(__name__)
 
 class QueryReformulator:
     """
-    Reformulates queries by resolving references for better search
+    Reformulates user queries to be more effective for document retrieval.
 
-    Focuses on:
-    - Resolving pronouns and references (e.g., "it", "this", "that")
-    - Keeping queries concise and focused on current intent
-    - NOT combining multiple questions or intents
-    - Maintaining optimal length for search
+    This class resolves ambiguities and references in a user's query by
+    incorporating the conversation context. For example, it can resolve
+    pronouns like "it" or "that" to their specific referents from earlier in
+    the conversation.
+
+    The key objectives of the reformulation are:
+    - Resolve pronouns and other references.
+    - Keep the query concise and focused on the current user intent.
+    - Avoid combining multiple questions into one.
+    - Maintain a query length that is optimal for search.
+
+    Attributes:
+        provider: The AI provider for making API calls.
     """
 
     def __init__(self, provider: BaseProvider):
+        """
+        Initializes the QueryReformulator.
+
+        Args:
+            provider: An instance of a `BaseProvider` subclass.
+        """
         self.provider = provider
 
     async def reformulate_with_context(
@@ -33,46 +51,39 @@ class QueryReformulator:
         conversation_context: str
     ) -> str:
         """
-        Reformulate query by resolving references while keeping it concise
+        Reformulates a query using the conversation context.
 
         Args:
-            current_query: The current user query
-            conversation_context: Processed context from ContextProcessor
+            current_query: The user's most recent query.
+            conversation_context: A string representing the processed context
+                from the `ContextProcessor`.
 
         Returns:
-            Reformulated query with resolved references
+            The reformulated, standalone query.
 
         Raises:
-            QueryReformulationError: If reformulation fails
+            QueryReformulationError: If the reformulation process fails or the
+                response from the language model is invalid.
         """
         try:
-            # Build prompt using existing template
             prompt = QUERY_REFORMULATION_PROMPT.format(
                 conversation_context=conversation_context,
-                recent_topics="", # Let AI extract topics from context
+                recent_topics="",  # Let the AI extract topics from the context
                 current_query=current_query
             )
-
             messages_for_api = [
                 {"role": "system", "content": SYSTEM_QUERY_REFORMULATOR},
                 {"role": "user", "content": prompt}
             ]
-
             response = await self.provider.process_text_messages(
-                messages=messages_for_api,
-                max_tokens=8192,
-                temperature=0.2
+                messages=messages_for_api, max_tokens=8192, temperature=0.2
             )
 
-            # Parse JSON response
-            result = None
             try:
                 result = json.loads(sanitize_llm_json(response))
                 reformulated = result.get("reformulated_query", current_query)
-
                 logger.info(f"Query reformulation: '{current_query}' → '{reformulated}'")
                 return reformulated
-
             except json.JSONDecodeError as e:
                 logger.error(f"Failed to parse reformulation JSON: {response}")
                 raise QueryReformulationError(f"Invalid JSON response from reformulation: {e}")

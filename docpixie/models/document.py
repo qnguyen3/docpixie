@@ -1,6 +1,9 @@
 """
-Document models and data structures for DocPixie
-Simplified version of schemas from production DocPixie
+Document models and data structures for DocPixie.
+
+This module defines the core data structures for representing documents, pages,
+and query results within the DocPixie system. These models are simplified
+versions of the schemas used in the production DocPixie application.
 """
 
 from dataclasses import dataclass, field
@@ -12,12 +15,12 @@ from datetime import datetime
 
 
 class QueryMode(str, Enum):
-    """Query processing modes"""
+    """Enumeration for query processing modes."""
     AUTO = "auto"    # Standard adaptive processing
 
 
 class DocumentStatus(str, Enum):
-    """Document processing status"""
+    """Enumeration for the status of document processing."""
     PENDING = "pending"
     PROCESSING = "processing"
     COMPLETED = "completed"
@@ -26,7 +29,16 @@ class DocumentStatus(str, Enum):
 
 @dataclass
 class Page:
-    """Represents a single document page"""
+    """
+    Represents a single page of a document.
+
+    Attributes:
+        page_number: The one-based index of the page within the document.
+        image_path: The file path to the image representation of the page.
+        metadata: A dictionary for storing any additional page-specific data.
+        document_name: The name of the document this page belongs to.
+        document_id: The unique identifier of the document this page belongs to.
+    """
     page_number: int
     image_path: str
     metadata: Dict[str, Any] = field(default_factory=dict)
@@ -34,7 +46,7 @@ class Page:
     document_id: Optional[str] = None
     
     def __post_init__(self):
-        """Validate page data"""
+        """Validates the page data after initialization."""
         if self.page_number <= 0:
             raise ValueError("Page number must be positive")
         if not self.image_path:
@@ -43,7 +55,18 @@ class Page:
 
 @dataclass 
 class Document:
-    """Represents a processed document with pages"""
+    """
+    Represents a processed document, including its pages and metadata.
+
+    Attributes:
+        id: A unique identifier for the document.
+        name: The name of the document.
+        pages: A list of `Page` objects that make up the document.
+        summary: A text summary of the document's content.
+        status: The current processing status of the document.
+        metadata: A dictionary for storing any additional document-level data.
+        created_at: The timestamp when the document was created.
+    """
     id: str
     name: str
     pages: List[Page]
@@ -53,7 +76,9 @@ class Document:
     created_at: datetime = field(default_factory=datetime.now)
     
     def __post_init__(self):
-        """Generate ID if not provided and validate data"""
+        """
+        Generates a unique ID if not provided and validates the document data.
+        """
         if not self.id:
             self.id = str(uuid.uuid4())
         if not self.name:
@@ -63,25 +88,56 @@ class Document:
     
     @property
     def page_count(self) -> int:
-        """Get total number of pages"""
+        """Returns the total number of pages in the document."""
         return len(self.pages)
     
     
     def get_page(self, page_number: int) -> Optional[Page]:
-        """Get specific page by number"""
+        """
+        Retrieves a specific page from the document by its page number.
+
+        Args:
+            page_number: The number of the page to retrieve.
+
+        Returns:
+            The `Page` object if found, otherwise `None`.
+        """
         for page in self.pages:
             if page.page_number == page_number:
                 return page
         return None
     
     def get_pages_range(self, start: int, end: int) -> List[Page]:
-        """Get pages in a range"""
+        """
+        Retrieves a list of pages within a specified range (inclusive).
+
+        Args:
+            start: The starting page number.
+            end: The ending page number.
+
+        Returns:
+            A list of `Page` objects within the specified range.
+        """
         return [p for p in self.pages if start <= p.page_number <= end]
 
 
 @dataclass
 class QueryResult:
-    """Result of a RAG query"""
+    """
+    Represents the result of a RAG (Retrieval-Augmented Generation) query.
+
+    Attributes:
+        query: The original query string.
+        answer: The generated answer to the query.
+        selected_pages: A list of `Page` objects used to generate the answer.
+        mode: The `QueryMode` used for processing the query.
+        confidence: A score between 0 and 1 indicating the confidence in the
+            answer.
+        processing_time: The time taken to process the query, in seconds.
+        metadata: A dictionary for storing any additional metadata about the
+            query result.
+        total_cost: The total monetary cost of all API calls made for this query.
+    """
     query: str
     answer: str
     selected_pages: List[Page]
@@ -89,10 +145,10 @@ class QueryResult:
     confidence: float = 0.0
     processing_time: float = 0.0
     metadata: Dict[str, Any] = field(default_factory=dict)
-    total_cost: float = 0.0  # Total cost of all API calls for this query
+    total_cost: float = 0.0
     
     def __post_init__(self):
-        """Validate result data"""
+        """Validates the query result data after initialization."""
         if not self.query:
             raise ValueError("Query is required")
         if not self.answer:
@@ -102,16 +158,22 @@ class QueryResult:
     
     @property
     def page_count(self) -> int:
-        """Number of pages used for the answer"""
+        """Returns the number of pages used to generate the answer."""
         return len(self.selected_pages)
     
     @property
     def page_numbers(self) -> List[int]:
-        """Page numbers used for the answer"""
+        """Returns a list of the page numbers used to generate the answer."""
         return [p.page_number for p in self.selected_pages]
     
     def get_pages_by_document(self) -> Dict[str, List[int]]:
-        """Get pages grouped by document name"""
+        """
+        Groups the selected pages by their document name.
+
+        Returns:
+            A dictionary where keys are document names and values are sorted
+            lists of page numbers.
+        """
         pages_by_doc = {}
         for page in self.selected_pages:
             doc_name = page.document_name or "Unknown Document"
@@ -128,13 +190,20 @@ class QueryResult:
 
 @dataclass
 class DocumentProcessRequest:
-    """Request to process a document"""
+    """
+    Represents a request to process a new document.
+
+    Attributes:
+        file_path: The path to the document file.
+        document_id: An optional custom ID for the document.
+        document_name: An optional custom name for the document.
+    """
     file_path: str
     document_id: Optional[str] = None
     document_name: Optional[str] = None
     
     def __post_init__(self):
-        """Validate and set defaults"""
+        """Validates the request and sets default values."""
         if not self.file_path or not Path(self.file_path).exists():
             raise FileNotFoundError(f"File not found: {self.file_path}")
         
@@ -147,7 +216,17 @@ class DocumentProcessRequest:
 
 @dataclass
 class QueryRequest:
-    """Request to query documents"""
+    """
+    Represents a request to query documents.
+
+    Attributes:
+        query: The user's question.
+        mode: The `QueryMode` to use for the query.
+        document_ids: A list of specific document IDs to search. If `None`, all
+            documents are searched.
+        max_pages: The maximum number of pages to analyze.
+        stream: Whether to stream the response.
+    """
     query: str
     mode: QueryMode = QueryMode.AUTO
     document_ids: Optional[List[str]] = None
@@ -155,7 +234,7 @@ class QueryRequest:
     stream: bool = False
     
     def __post_init__(self):
-        """Validate query request"""
+        """Validates the query request and sets default values."""
         if not self.query.strip():
             raise ValueError("Query cannot be empty")
         

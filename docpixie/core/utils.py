@@ -1,35 +1,33 @@
 """
-Core utility functions for DocPixie
+Core utility functions for the DocPixie application.
+
+This module provides common utility functions that are used across different
+parts of the application.
 """
 import re
 
 
 def sanitize_llm_json(response: str) -> str:
     """
-    Sanitize JSON response from LLM by removing markdown code blocks and extra whitespace.
-    
-    LLMs sometimes wrap JSON responses with markdown code blocks like:
-    ```json
-    {"key": "value"}
-    ```
-    
-    This function strips those wrappers and returns clean JSON.
-    
+    Sanitizes a JSON response from a language model.
+
+    This function cleans up a string that is expected to be a JSON object by
+    removing common artifacts from language model outputs, such as markdown
+    code blocks (e.g., ```json ... ```) and extra whitespace.
+
     Args:
-        response: Raw response string from LLM
-        
+        response: The raw response string from the language model.
+
     Returns:
-        Sanitized JSON string ready for json.loads()
+        A sanitized JSON string that is ready to be parsed.
     """
-    # Strip leading/trailing whitespace
     cleaned = response.strip()
-    
+
     # Remove markdown code block wrappers
-    # Matches ```json...``` or ```...``` patterns
     code_block_pattern = r'^```(?:json)?\s*\n?(.*?)\n?```$'
     match = re.match(code_block_pattern, cleaned, re.DOTALL | re.IGNORECASE)
-    
+
     if match:
         cleaned = match.group(1).strip()
-    
+
     return cleaned

@@ -1,6 +1,9 @@
 """
-Response synthesizer for DocPixie RAG Agent
-Combines multiple task results into coherent final answers
+Response synthesizer for the DocPixie RAG Agent.
+
+This module provides the `ResponseSynthesizer` class, which is responsible
+for combining the results of multiple agent tasks into a single, coherent,
+and comprehensive final answer.
 """
 
 import logging
@@ -15,11 +18,23 @@ logger = logging.getLogger(__name__)
 
 class ResponseSynthesizer:
     """
-    Synthesizes multiple task results into a comprehensive final response
-    Key feature: Combines findings from different tasks into coherent narrative
+    Synthesizes multiple task results into a comprehensive final response.
+
+    This class takes the findings from various agent tasks, each of which may
+    have focused on a different aspect of the user's query, and weaves them
+    together into a single, well-structured answer.
+
+    Attributes:
+        provider: The AI provider for making API calls.
     """
 
     def __init__(self, provider: BaseProvider):
+        """
+        Initializes the ResponseSynthesizer.
+
+        Args:
+            provider: An instance of a `BaseProvider` subclass.
+        """
         self.provider = provider
 
     async def synthesize_response(
@@ -28,14 +43,15 @@ class ResponseSynthesizer:
         task_results: List[TaskResult]
     ) -> str:
         """
-        Synthesize multiple task results into a final comprehensive response
+        Synthesizes a final response from a list of task results.
 
         Args:
-            original_query: The user's original question
-            task_results: List of completed task results to combine
+            original_query: The user's original, unmodified query.
+            task_results: A list of `TaskResult` objects from the agent's
+                executed plan.
 
         Returns:
-            Synthesized response that addresses the original query
+            A string containing the synthesized final answer.
         """
         if not task_results:
             logger.warning("No task results provided for synthesis")
@@ -43,123 +59,72 @@ class ResponseSynthesizer:
 
         try:
             logger.info(f"Synthesizing response from {len(task_results)} task results")
-
-            # Build results text from all task findings
             results_text = self._build_results_text(task_results)
-
-            # Generate synthesis prompt
-            prompt = SYNTHESIS_PROMPT.format(
-                original_query=original_query,
-                results_text=results_text
-            )
-
+            prompt = SYNTHESIS_PROMPT.format(original_query=original_query, results_text=results_text)
             messages = [
                 {"role": "system", "content": SYSTEM_SYNTHESIS},
                 {"role": "user", "content": prompt}
             ]
-
-            # Get synthesized response
             result = await self.provider.process_text_messages(
-                messages=messages,
-                max_tokens=2048,  # Longer response for synthesis
-                temperature=0.2  # Low temperature for consistent synthesis
+                messages=messages, max_tokens=2048, temperature=0.2
             )
-
             logger.info("Successfully synthesized final response")
             return result.strip()
-
         except Exception as e:
             logger.error(f"Failed to synthesize response: {e}")
-            # Fallback: return basic combination of results
             return self._create_fallback_response(original_query, task_results)
 
     def _build_results_text(self, task_results: List[TaskResult]) -> str:
-        """Build formatted text from all task results"""
-        results_sections = []
+        """Formats the results of all tasks into a single string."""
+        return "\n".join([
+            f"TASK {i}: {result.task.name}\nDescription: {result.task.description}\nAnalysis: {result.analysis}\n\n---"
+            for i, result in enumerate(task_results, 1)
+        ])
 
-        for i, result in enumerate(task_results, 1):
-            section = f"""TASK {i}: {result.task.name}
-Description: {result.task.description}
-Analysis: {result.analysis}
-
----"""
-            results_sections.append(section)
-
-        return "\n".join(results_sections)
-
-    def _create_fallback_response(
-        self,
-        original_query: str,
-        task_results: List[TaskResult]
-    ) -> str:
-        """Create a simple fallback response if synthesis fails"""
+    def _create_fallback_response(self, original_query: str, task_results: List[TaskResult]) -> str:
+        """Creates a simple, direct response if the synthesis process fails."""
         logger.warning("Using fallback response synthesis")
-
         response_parts = [
             f"Based on my analysis of the documents, here's what I found regarding your query: {original_query}\n"
         ]
-
-        for i, result in enumerate(task_results, 1):
-            response_parts.append(f"**{result.task.name}:**")
-            response_parts.append(result.analysis)
-
-            if i < len(task_results):
-                response_parts.append("")  # Add blank line between results
-
+        for result in task_results:
+            response_parts.extend([f"**{result.task.name}:**", result.analysis, ""])
         return "\n".join(response_parts)
 
-    async def synthesize_single_result(
-        self,
-        original_query: str,
-        task_result: TaskResult
-    ) -> str:
+    async def synthesize_single_result(self, original_query: str, task_result: TaskResult) -> str:
         """
-        Handle synthesis for single task result (simpler case)
+        Handles the synthesis for a single task result.
 
         Args:
-            original_query: The user's original question
-            task_result: Single task result to present
+            original_query: The user's original query.
+            task_result: The single `TaskResult` to present.
 
         Returns:
-            Formatted response for single task
+            A formatted response for the single task.
         """
         try:
-            # For single results, we can often just clean up the analysis
-            # But still use synthesis prompt for consistency
             return await self.synthesize_response(original_query, [task_result])
-
         except Exception as e:
             logger.error(f"Failed to synthesize single result: {e}")
-
-            # Simple fallback for single result
-            response = f"Based on my analysis, here's what I found regarding your query:\n\n"
-            response += f"**{task_result.task.name}**\n{task_result.analysis}"
-
-            return response
+            return (
+                "Based on my analysis, here's what I found regarding your query:\n\n"
+                f"**{task_result.task.name}**\n{task_result.analysis}"
+            )
 
     def validate_synthesis_quality(self, synthesized_response: str) -> bool:
         """
-        Basic validation of synthesis quality
+        Performs a basic validation of the synthesis quality.
 
         Args:
-            synthesized_response: The synthesized response to validate
+            synthesized_response: The synthesized response to validate.
 
         Returns:
-            True if response meets basic quality criteria
+            `True` if the response meets basic quality criteria, `False` otherwise.
         """
-        if not synthesized_response or not synthesized_response.strip():
+        if not synthesized_response or not synthesized_response.strip() or len(synthesized_response.strip()) < 50:
             return False
-
-        # Check minimum length (synthesis should be substantial)
-        if len(synthesized_response.strip()) < 50:
-            return False
-
-        # Check it doesn't just repeat the prompt
         if "SYNTHESIS_PROMPT" in synthesized_response:
             return False
-
-        # Check for basic structure indicators
         if "I couldn't find" in synthesized_response and len(synthesized_response) < 100:
             return False
-
         return True

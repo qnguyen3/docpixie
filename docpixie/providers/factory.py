@@ -1,5 +1,9 @@
 """
-Provider factory for creating AI vision providers
+Provider factory for creating AI vision providers.
+
+This module provides a factory function to instantiate the appropriate AI
+provider based on the application's configuration. It helps to decouple the
+provider creation logic from the rest of the application.
 """
 
 from typing import Union
@@ -13,68 +17,71 @@ from ..core.config import DocPixieConfig
 
 def create_provider(config: DocPixieConfig) -> BaseProvider:
     """
-    Create AI provider based on configuration
-    
+    Creates and returns an AI provider instance based on the configuration.
+
+    This factory function selects the appropriate provider class (e.g.,
+    OpenAIProvider, AnthropicProvider) based on the `provider` attribute of the
+    `DocPixieConfig` object and initializes it with the given configuration.
+
     Args:
-        config: DocPixie configuration
-        
+        config: The DocPixie configuration object.
+
     Returns:
-        Configured provider instance
-        
+        An instance of a class that inherits from `BaseProvider`.
+
     Raises:
-        ValueError: If provider is not supported
+        ValueError: If the specified provider is not supported.
     """
-    if config.provider == "openai":
-        return OpenAIProvider(config)
-    elif config.provider == "anthropic":
-        return AnthropicProvider(config)
-    elif config.provider == "openrouter":
-        return OpenRouterProvider(config)
+    provider_map = {
+        "openai": OpenAIProvider,
+        "anthropic": AnthropicProvider,
+        "openrouter": OpenRouterProvider,
+    }
+    provider_class = provider_map.get(config.provider)
+    if provider_class:
+        return provider_class(config)
     else:
         raise ValueError(f"Unsupported provider: {config.provider}")
 
 
 def get_available_providers() -> list[str]:
-    """Get list of available provider names"""
+    """
+    Returns a list of available provider names.
+
+    Returns:
+        A list of strings, where each string is a supported provider name.
+    """
     return ["openai", "anthropic", "openrouter"]
 
 
 def validate_provider_config(provider: str, config: DocPixieConfig) -> bool:
     """
-    Validate provider configuration
-    
+    Validates the configuration for a specific provider.
+
+    This function checks if the necessary configuration options (e.g., API keys,
+    models) are present in the `DocPixieConfig` object for the given provider.
+
     Args:
-        provider: Provider name
-        config: Configuration to validate
-        
+        provider: The name of the provider to validate.
+        config: The DocPixie configuration object.
+
     Returns:
-        True if configuration is valid
-        
+        `True` if the configuration is valid for the provider.
+
     Raises:
-        ValueError: If configuration is invalid
+        ValueError: If the provider is unknown or the configuration is invalid.
     """
     if provider not in get_available_providers():
         raise ValueError(f"Unknown provider: {provider}")
-    
-    if provider == "openai":
-        if not config.openai_api_key:
-            raise ValueError("OpenAI API key is required")
-        if not config.vision_model:
-            raise ValueError("Vision model is required")
-        return True
-    
-    elif provider == "anthropic":
-        if not config.anthropic_api_key:
-            raise ValueError("Anthropic API key is required")
-        if not config.vision_model:
-            raise ValueError("Vision model is required")
-        return True
-    
-    elif provider == "openrouter":
-        if not config.openrouter_api_key:
-            raise ValueError("OpenRouter API key is required")
-        if not config.vision_model:
-            raise ValueError("Vision model is required")
-        return True
-    
-    return False
+
+    required_keys = {
+        "openai": ["openai_api_key", "vision_model"],
+        "anthropic": ["anthropic_api_key", "vision_model"],
+        "openrouter": ["openrouter_api_key", "vision_model"],
+    }
+
+    for key in required_keys.get(provider, []):
+        if not getattr(config, key, None):
+            raise ValueError(f"{key.replace('_', ' ').title()} is required for {provider}")
+
+    return True

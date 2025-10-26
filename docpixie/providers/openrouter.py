@@ -1,6 +1,10 @@
 """
-OpenRouter provider for raw API operations
-Uses OpenAI client with OpenRouter's API endpoint
+OpenRouter provider for raw API operations.
+
+This module provides an implementation of the `BaseProvider` for the OpenRouter
+service. It utilizes the OpenAI client library to interact with the OpenRouter
+API endpoint, which allows for access to a wide variety of language and vision
+models from different providers.
 """
 
 import logging
@@ -13,15 +17,37 @@ logger = logging.getLogger(__name__)
 
 
 class OpenRouterProvider(BaseProvider):
-    """OpenRouter provider for raw API operations"""
+    """
+    An AI provider for interacting with the OpenRouter API.
+
+    This class leverages the `openai` library to communicate with the OpenRouter
+    API, which acts as a gateway to numerous AI models. It supports both text
+    and multimodal messages and includes cost tracking for OpenRouter's usage
+    reporting.
+
+    Attributes:
+        client: An instance of the `openai.AsyncOpenAI` client configured for
+            the OpenRouter API.
+        model: The specific model to be used for API calls, as specified in
+            the OpenRouter model registry.
+    """
 
     def __init__(self, config: DocPixieConfig):
+        """
+        Initializes the OpenRouterProvider.
+
+        Args:
+            config: The DocPixie configuration object.
+
+        Raises:
+            ValueError: If the OpenRouter API key is not provided.
+            ImportError: If the `openai` library is not installed.
+        """
         super().__init__(config)
 
         if not config.openrouter_api_key:
             raise ValueError("OpenRouter API key is required")
 
-        # Import here to make it optional dependency
         try:
             from openai import AsyncOpenAI
             self.client = AsyncOpenAI(
@@ -39,28 +65,38 @@ class OpenRouterProvider(BaseProvider):
         max_tokens: int = 300,
         temperature: float = 0.3
     ) -> str:
-        """Process text-only messages through OpenRouter API"""
+        """
+        Processes text-only messages through the OpenRouter API.
+
+        Args:
+            messages: A list of message dictionaries.
+            max_tokens: The maximum number of tokens to generate.
+            temperature: The sampling temperature.
+
+        Returns:
+            The text response from the API.
+
+        Raises:
+            ProviderError: If the API call fails.
+        """
         try:
             response = await self.client.chat.completions.create(
                 model=self.config.model,
                 messages=messages,
                 max_tokens=max_tokens,
                 temperature=temperature,
-                extra_body= {
-                      "usage": {
-                        "include": True,
-                      },
+                extra_body={
+                    "usage": {"include": True},
                 },
             )
 
             result = response.choices[0].message.content.strip()
             logger.debug(f"OpenRouter text response: {result[:50]}...")
 
-            # Track cost if available
-            if hasattr(response, 'usage') and hasattr(response.usage, 'cost'):
-                self.last_api_cost = response.usage.cost
-                self.total_cost += response.usage.cost
-                logger.debug(f"OpenRouter API cost: ${response.usage.cost}")
+            if hasattr(response, 'usage') and response.usage and hasattr(response.usage, 'total_cost'):
+                self.last_api_cost = response.usage.total_cost
+                self.total_cost += response.usage.total_cost
+                logger.debug(f"OpenRouter API cost: ${response.usage.total_cost}")
             else:
                 self.last_api_cost = None
 
@@ -76,31 +112,41 @@ class OpenRouterProvider(BaseProvider):
         max_tokens: int = 300,
         temperature: float = 0.3
     ) -> str:
-        """Process multimodal messages (text + images) through OpenRouter API"""
+        """
+        Processes multimodal messages through the OpenRouter API.
+
+        Args:
+            messages: A list of message dictionaries, potentially including
+                image paths.
+            max_tokens: The maximum number of tokens to generate.
+            temperature: The sampling temperature.
+
+        Returns:
+            The text response from the API.
+
+        Raises:
+            ProviderError: If the API call fails.
+        """
         try:
-            # Process messages to convert image paths to data URLs
             processed_messages = self._prepare_openai_messages(messages)
 
             response = await self.client.chat.completions.create(
-                model=self.model,  # Use vision model
+                model=self.model,
                 messages=processed_messages,
                 max_tokens=max_tokens,
                 temperature=temperature,
-                extra_body= {
-                      "usage": {
-                        "include": True,
-                      },
+                extra_body={
+                    "usage": {"include": True},
                 },
             )
 
             result = response.choices[0].message.content.strip()
             logger.debug(f"OpenRouter multimodal response: {result[:50]}...")
 
-            # Track cost if available
-            if hasattr(response, 'usage') and hasattr(response.usage, 'cost'):
-                self.last_api_cost = response.usage.cost
-                self.total_cost += response.usage.cost
-                logger.debug(f"OpenRouter API cost: ${response.usage.cost}")
+            if hasattr(response, 'usage') and response.usage and hasattr(response.usage, 'total_cost'):
+                self.last_api_cost = response.usage.total_cost
+                self.total_cost += response.usage.total_cost
+                logger.debug(f"OpenRouter API cost: ${response.usage.total_cost}")
             else:
                 self.last_api_cost = None
 
@@ -111,22 +157,28 @@ class OpenRouterProvider(BaseProvider):
             raise ProviderError(f"Multimodal processing failed: {e}", "openrouter")
 
     def _prepare_openai_messages(self, messages: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
-        """Prepare messages for OpenRouter API by converting image paths to data URLs"""
+        """
+        Prepares messages for the OpenRouter API.
+
+        This method converts image paths to the data URL format, which is
+        compatible with OpenAI's API and, by extension, OpenRouter.
+
+        Args:
+            messages: The list of message dictionaries.
+
+        Returns:
+            A new list of messages formatted for the API.
+        """
         processed_messages = []
 
         for message in messages:
-            if message["role"] == "system":
-                # System messages are text-only
-                processed_messages.append(message)
-            elif message["role"] == "user" and isinstance(message["content"], list):
-                # User message with multimodal content
+            if message["role"] == "user" and isinstance(message["content"], list):
                 processed_content = []
 
                 for content_item in message["content"]:
                     if content_item["type"] == "text":
                         processed_content.append(content_item)
                     elif content_item["type"] == "image_path":
-                        # Convert image path to OpenRouter format (same as OpenAI)
                         image_path = content_item["image_path"]
                         if self._validate_image_path(image_path):
                             image_data_url = self._create_image_data_url(image_path)
@@ -140,7 +192,6 @@ class OpenRouterProvider(BaseProvider):
                         else:
                             logger.warning(f"Skipping invalid image path: {image_path}")
                     else:
-                        # Pass through other content types
                         processed_content.append(content_item)
 
                 processed_messages.append({
@@ -148,7 +199,6 @@ class OpenRouterProvider(BaseProvider):
                     "content": processed_content
                 })
             else:
-                # Regular text message
                 processed_messages.append(message)
 
         return processed_messages

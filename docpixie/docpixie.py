@@ -1,6 +1,9 @@
 """
-Main DocPixie API class
-Simplified multimodal RAG without embeddings or vector databases
+The main DocPixie API class.
+
+This module provides the primary interface for interacting with the DocPixie
+system. It offers a simplified, multimodal RAG (Retrieval-Augmented Generation)
+solution that does not require embeddings or vector databases.
 """
 
 import asyncio
@@ -9,7 +12,7 @@ from pathlib import Path
 import logging
 
 from .models.document import (
-    Document, Page, QueryResult, QueryMode, 
+    Document, Page, QueryResult, QueryMode,
     DocumentProcessRequest, QueryRequest, DocumentStatus
 )
 from .models.agent import ConversationMessage
@@ -21,19 +24,25 @@ from .storage.base import BaseStorage
 from .ai.summarizer import PageSummarizer
 from .ai.agent import PixieRAGAgent
 from .providers import create_provider
-from .utils.async_helpers import sync_wrapper, make_sync_version
+from .utils.async_helpers import sync_wrapper
 
 logger = logging.getLogger(__name__)
 
 
 class DocPixie:
     """
-    Main DocPixie API class for multimodal RAG
-    
-    Provides both Flash (quick) and Pro (comprehensive) modes
-    without requiring vector databases or embeddings.
+    The main DocPixie API class for multimodal RAG.
+
+    This class provides a high-level interface for adding, managing, and
+    querying documents. It integrates all the components of the DocPixie
+    system, including document processing, storage, and the AI-powered RAG
+    agent.
+
+    The class offers both asynchronous methods for use in async applications
+    and synchronous wrappers for easier adoption in traditional synchronous
+    code.
     """
-    
+
     def __init__(
         self,
         config: Optional[DocPixieConfig] = None,
@@ -41,47 +50,39 @@ class DocPixie:
         api_key: Optional[str] = None
     ):
         """
-        Initialize DocPixie
-        
+        Initializes the DocPixie instance.
+
         Args:
-            config: Configuration object (uses defaults if None)
-            storage: Storage backend (uses local storage if None)  
-            api_key: API key for AI provider (can also use env vars)
+            config: A `DocPixieConfig` object. If `None`, a default
+                configuration is used.
+            storage: A storage backend that inherits from `BaseStorage`. If
+                `None`, a backend is created based on the configuration.
+            api_key: The API key for the AI provider. This can also be set via
+                environment variables.
         """
-        # Initialize configuration
         if config is None:
             config = DocPixieConfig()
-        
-        # Override API key if provided
+
         if api_key:
             if config.provider == "openai":
                 config.openai_api_key = api_key
             elif config.provider == "anthropic":
                 config.anthropic_api_key = api_key
-        
+
         self.config = config
-        
-        # Initialize components
         self.processor_factory = ProcessorFactory(config)
-        
-        # Initialize storage
+
         if storage is None:
-            if config.storage_type == "memory":
-                self.storage = InMemoryStorage(config)
-            else:
-                self.storage = LocalStorage(config)
+            self.storage = InMemoryStorage(config) if config.storage_type == "memory" else LocalStorage(config)
         else:
             self.storage = storage
-        
-        # Initialize AI components
+
         self.provider = create_provider(config)
         self.summarizer = PageSummarizer(config)
         self.agent = PixieRAGAgent(self.provider, self.storage, config)
-        
+
         logger.info(f"Initialized DocPixie with {config.provider} provider and {type(self.storage).__name__} storage")
-    
-    # Document Management
-    
+
     async def add_document(
         self,
         file_path: Union[str, Path],
@@ -89,56 +90,88 @@ class DocPixie:
         document_name: Optional[str] = None
     ) -> Document:
         """
-        Add a document to the RAG system
-        
+        Adds a document to the DocPixie system.
+
+        This method processes the document file, generates a summary, and saves
+        it to the configured storage backend.
+
         Args:
-            file_path: Path to document file (PDF, image, etc.)
-            document_id: Optional custom document ID
-            document_name: Optional custom document name
-            
+            file_path: The path to the document file (e.g., PDF, image).
+            document_id: An optional custom ID for the document.
+            document_name: An optional custom name for the document.
+
         Returns:
-            Processed Document object with summary
+            The processed `Document` object, including its summary.
         """
         file_path = str(file_path)
         logger.info(f"Adding document: {file_path}")
-        
-        # Process document
+
         processor = self.processor_factory.get_processor(file_path)
         document = await processor.process(file_path, document_id)
-        
-        # Override name if provided
+
         if document_name:
             document.name = document_name
-        
-        # Always generate document summary
+
         logger.info(f"Generating document summary for {document.name}")
         document = await self.summarizer.summarize_document(document)
-        
-        # Save to storage
+
         document.status = DocumentStatus.COMPLETED
         await self.storage.save_document(document)
-        
+
         logger.info(f"Successfully added document {document.id}: {document.name}")
         return document
-    
+
     async def get_document(self, document_id: str) -> Optional[Document]:
-        """Get a document by ID"""
+        """
+        Retrieves a document by its ID.
+
+        Args:
+            document_id: The ID of the document to retrieve.
+
+        Returns:
+            The `Document` object if found, otherwise `None`.
+        """
         return await self.storage.get_document(document_id)
-    
+
     async def list_documents(self, limit: Optional[int] = None) -> List[Dict[str, Any]]:
-        """List all documents with metadata"""
+        """
+        Lists all documents with their metadata.
+
+        Args:
+            limit: The maximum number of documents to return.
+
+        Returns:
+            A list of dictionaries, where each dictionary contains the
+            metadata of a document.
+        """
         return await self.storage.list_documents(limit)
-    
+
     async def delete_document(self, document_id: str) -> bool:
-        """Delete a document and its associated files"""
+        """
+        Deletes a document and its associated files.
+
+        Args:
+            document_id: The ID of the document to delete.
+
+        Returns:
+            `True` if the document was successfully deleted, `False` otherwise.
+        """
         return await self.storage.delete_document(document_id)
-    
+
     async def search_documents(self, query: str, limit: int = 10) -> List[Dict[str, Any]]:
-        """Search documents by name and summary"""
+        """
+        Searches for documents by their name and summary.
+
+        Args:
+            query: The search query.
+            limit: The maximum number of results to return.
+
+        Returns:
+            A list of dictionaries containing the metadata of matching
+            documents.
+        """
         return await self.storage.search_documents(query, limit)
-    
-    # Query Processing (Phase 2 - Vision-based RAG with Adaptive Agent)
-    
+
     async def query(
         self,
         question: str,
@@ -147,46 +180,43 @@ class DocPixie:
         max_pages: Optional[int] = None,
         stream: bool = False,
         conversation_history: Optional[List[ConversationMessage]] = None,
-        task_update_callback: Optional[Any] = None
+        task_update_callback: Optional[Callable] = None
     ) -> QueryResult:
         """
-        Query documents with a question using adaptive vision-based RAG
-        
+        Queries the documents with a question using the adaptive RAG agent.
+
         Args:
-            question: User's question
-            mode: Query mode (Flash, Pro, or Auto) - currently all use adaptive mode
-            document_ids: Specific documents to search (None = all) - currently searches all
-            max_pages: Maximum pages to analyze (uses config setting)
-            stream: Whether to stream the response (not implemented)
-            conversation_history: Previous conversation context
-            
+            question: The user's question.
+            mode: The query mode (currently only `AUTO` is supported).
+            document_ids: A list of specific document IDs to search. If `None`,
+                all documents are searched.
+            max_pages: The maximum number of pages to analyze.
+            stream: Whether to stream the response (not yet implemented).
+            conversation_history: The history of the current conversation.
+            task_update_callback: An optional callback function to receive
+                updates on the agent's progress.
+
         Returns:
-            QueryResult with answer and metadata
+            A `QueryResult` object containing the answer and metadata.
         """
         logger.info(f"Processing query with adaptive RAG agent: {question}")
-        
         try:
-            # Use the adaptive RAG agent for processing
             agent_result = await self.agent.process_query(question, conversation_history, task_update_callback)
-            
-            # Convert AgentQueryResult to public API QueryResult format
             return QueryResult(
                 query=agent_result.query,
                 answer=agent_result.answer,
                 selected_pages=agent_result.get_unique_pages(),
-                mode=mode,  # Keep the requested mode for compatibility
+                mode=mode,
                 confidence=self._calculate_confidence(agent_result),
                 processing_time=agent_result.processing_time_seconds,
-                total_cost=agent_result.total_cost,  # Include the cost
+                total_cost=agent_result.total_cost,
                 metadata={
                     'agent_iterations': agent_result.total_iterations,
                     'tasks_completed': len(agent_result.task_results),
                     'total_pages_analyzed': agent_result.get_total_pages_analyzed(),
                     'agent_mode': 'adaptive',
-                    'phase': 'Phase 2 - Adaptive Vision RAG'
                 }
             )
-            
         except Exception as e:
             logger.error(f"Query processing failed: {e}")
             return QueryResult(
@@ -199,23 +229,16 @@ class DocPixie:
                 total_cost=0.0,
                 metadata={'error': str(e)}
             )
-    
-    def _calculate_confidence(self, agent_result) -> float:
-        """Calculate confidence score based on agent execution"""
-        # Simple confidence calculation based on successful completion
+
+    def _calculate_confidence(self, agent_result: Any) -> float:
+        """Calculates a confidence score based on the agent's execution."""
         if not agent_result.task_results:
             return 0.0
-        
-        # Base confidence on task completion and page analysis
-        task_success_rate = len([r for r in agent_result.task_results 
-                               if r.analysis and not r.analysis.startswith("Task execution failed")]) / len(agent_result.task_results)
-        
-        # Boost confidence if we analyzed pages
+        successful_tasks = [r for r in agent_result.task_results if r.analysis and not r.analysis.startswith("Task execution failed")]
+        task_success_rate = len(successful_tasks) / len(agent_result.task_results)
         page_boost = min(0.2, agent_result.get_total_pages_analyzed() * 0.02)
-        
-        # Cap at 1.0
         return min(1.0, 0.6 + (task_success_rate * 0.3) + page_boost)
-    
+
     async def query_with_conversation(
         self,
         question: str,
@@ -223,38 +246,52 @@ class DocPixie:
         mode: QueryMode = QueryMode.AUTO
     ) -> QueryResult:
         """
-        Convenience method for conversation-aware queries
-        
+        A convenience method for performing conversation-aware queries.
+
         Args:
-            question: Current user question
-            conversation_history: Previous conversation messages
-            mode: Query mode
-            
+            question: The current user question.
+            conversation_history: The history of previous messages in the
+                conversation.
+            mode: The query mode.
+
         Returns:
-            QueryResult with conversation context
+            A `QueryResult` object that takes the conversation context into
+            account.
         """
         return await self.query(
-            question=question, 
-            mode=mode, 
+            question=question,
+            mode=mode,
             conversation_history=conversation_history
         )
-    
-    # Convenience Methods
-    
+
     def supports_file(self, file_path: str) -> bool:
-        """Check if file type is supported"""
+        """
+        Checks if a given file type is supported.
+
+        Args:
+            file_path: The path to the file.
+
+        Returns:
+            `True` if the file type is supported, `False` otherwise.
+        """
         return self.processor_factory.supports_file(file_path)
-    
+
     def get_supported_extensions(self) -> Dict[str, str]:
-        """Get all supported file extensions"""
+        """
+        Gets a dictionary of all supported file extensions.
+
+        Returns:
+            A dictionary mapping file extensions to processor types.
+        """
         return self.processor_factory.get_supported_extensions()
-    
+
     def get_stats(self) -> Dict[str, Any]:
-        """Get system statistics"""
-        storage_stats = self.storage.get_storage_stats()
-        summarizer_stats = self.summarizer.get_summary_stats()
-        agent_stats = self.agent.get_agent_stats()
-        
+        """
+        Retrieves statistics about the DocPixie system.
+
+        Returns:
+            A dictionary containing system statistics.
+        """
         return {
             'docpixie_version': '0.1.0',
             'config': {
@@ -263,83 +300,59 @@ class DocPixie:
                 'max_agent_iterations': self.config.max_agent_iterations,
                 'max_pages_per_task': self.config.max_pages_per_task
             },
-            'storage': storage_stats,
-            'summarizer': summarizer_stats,
-            'agent': agent_stats,
+            'storage': self.storage.get_storage_stats(),
+            'summarizer': self.summarizer.get_summary_stats(),
+            'agent': self.agent.get_agent_stats(),
             'supported_extensions': list(self.get_supported_extensions().keys()),
             'features': ['adaptive_rag', 'vision_page_selection', 'task_planning', 'conversation_aware']
         }
-    
-    # Synchronous API for easier adoption
-    
-    def add_document_sync(
-        self,
-        file_path: Union[str, Path],
-        document_id: Optional[str] = None,
-        document_name: Optional[str] = None
-    ) -> Document:
-        """Synchronous version of add_document"""
+
+    # Synchronous API Wrappers
+    def add_document_sync(self, file_path: Union[str, Path], document_id: Optional[str] = None, document_name: Optional[str] = None) -> Document:
+        """Synchronous version of `add_document`."""
         return sync_wrapper(self.add_document(file_path, document_id, document_name))
-    
+
     def get_document_sync(self, document_id: str) -> Optional[Document]:
-        """Synchronous version of get_document"""
+        """Synchronous version of `get_document`."""
         return sync_wrapper(self.get_document(document_id))
-    
+
     def list_documents_sync(self, limit: Optional[int] = None) -> List[Dict[str, Any]]:
-        """Synchronous version of list_documents"""
+        """Synchronous version of `list_documents`."""
         return sync_wrapper(self.list_documents(limit))
-    
+
     def delete_document_sync(self, document_id: str) -> bool:
-        """Synchronous version of delete_document"""
+        """Synchronous version of `delete_document`."""
         return sync_wrapper(self.delete_document(document_id))
-    
-    def query_sync(
-        self,
-        question: str,
-        mode: QueryMode = QueryMode.AUTO,
-        document_ids: Optional[List[str]] = None,
-        max_pages: Optional[int] = None,
-        conversation_history: Optional[List[ConversationMessage]] = None,
-        task_update_callback: Optional[Any] = None
-    ) -> QueryResult:
-        """Synchronous version of query"""
+
+    def query_sync(self, question: str, mode: QueryMode = QueryMode.AUTO, document_ids: Optional[List[str]] = None, max_pages: Optional[int] = None, conversation_history: Optional[List[ConversationMessage]] = None, task_update_callback: Optional[Callable] = None) -> QueryResult:
+        """Synchronous version of `query`."""
         return sync_wrapper(self.query(question, mode, document_ids, max_pages, stream=False, conversation_history=conversation_history, task_update_callback=task_update_callback))
-    
+
     def search_documents_sync(self, query: str, limit: int = 10) -> List[Dict[str, Any]]:
-        """Synchronous version of search_documents"""
+        """Synchronous version of `search_documents`."""
         return sync_wrapper(self.search_documents(query, limit))
-    
-    def query_with_conversation_sync(
-        self,
-        question: str,
-        conversation_history: List[ConversationMessage],
-        mode: QueryMode = QueryMode.AUTO
-    ) -> QueryResult:
-        """Synchronous version of query_with_conversation"""
+
+    def query_with_conversation_sync(self, question: str, conversation_history: List[ConversationMessage], mode: QueryMode = QueryMode.AUTO) -> QueryResult:
+        """Synchronous version of `query_with_conversation`."""
         return sync_wrapper(self.query_with_conversation(question, conversation_history, mode))
-    
-    # Context manager support
-    
+
+    # Context Manager Support
     async def __aenter__(self):
-        """Async context manager entry"""
+        """Asynchronous context manager entry."""
         return self
-    
+
     async def __aexit__(self, exc_type, exc_val, exc_tb):
-        """Async context manager exit"""
-        # Cleanup if needed
+        """Asynchronous context manager exit."""
         pass
-    
+
     def __enter__(self):
-        """Sync context manager entry"""
+        """Synchronous context manager entry."""
         return self
-    
+
     def __exit__(self, exc_type, exc_val, exc_tb):
-        """Sync context manager exit"""
-        # Cleanup if needed
+        """Synchronous context manager exit."""
         pass
 
-
-# Convenience factory functions
 
 def create_docpixie(
     provider: str = "openai",
@@ -347,21 +360,20 @@ def create_docpixie(
     storage_path: Optional[str] = None
 ) -> DocPixie:
     """
-    Create a DocPixie instance with simple configuration
-    
+    A factory function to create a `DocPixie` instance with a simple configuration.
+
     Args:
-        provider: AI provider ("openai" or "anthropic")
-        api_key: API key for the provider
-        storage_path: Local storage path (uses default if None)
-        
+        provider: The AI provider to use ('openai', 'anthropic', 'openrouter').
+        api_key: The API key for the provider.
+        storage_path: The path for the local storage backend.
+
     Returns:
-        Configured DocPixie instance
+        A configured `DocPixie` instance.
     """
     config = DocPixieConfig(
         provider=provider,
         local_storage_path=storage_path or "./docpixie_data"
     )
-    
     return DocPixie(config=config, api_key=api_key)
 
 
@@ -370,18 +382,20 @@ def create_memory_docpixie(
     api_key: Optional[str] = None
 ) -> DocPixie:
     """
-    Create DocPixie instance with in-memory storage for testing
-    
+    A factory function to create a `DocPixie` instance with in-memory storage.
+
+    This is useful for testing and scenarios where data persistence is not
+    required.
+
     Args:
-        provider: AI provider
-        api_key: API key for the provider
-        
+        provider: The AI provider to use.
+        api_key: The API key for the provider.
+
     Returns:
-        DocPixie instance with memory storage
+        A `DocPixie` instance configured with in-memory storage.
     """
     config = DocPixieConfig(
         provider=provider,
         storage_type="memory"
     )
-    
     return DocPixie(config=config, api_key=api_key)

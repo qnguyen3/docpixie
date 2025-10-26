@@ -1,6 +1,11 @@
 #!/usr/bin/env python3
 """
-DocPixie Textual CLI - Modern terminal interface for document chat
+The main application file for the DocPixie Textual CLI.
+
+This module defines the main user interface for the DocPixie command-line
+application, built using the Textual framework. It includes the main app class,
+a setup screen for initial configuration, and custom widgets for the chat
+interface.
 """
 
 import asyncio
@@ -31,7 +36,9 @@ from .widgets import (
 
 
 class ChatInput(TextArea):
-    """Custom TextArea for chat input with Enter to submit"""
+    """
+    A custom `TextArea` for chat input that submits on Enter.
+    """
 
     BINDINGS = [
         Binding("ctrl+d", "show_documents", "Documents", priority=True),
@@ -43,36 +50,29 @@ class ChatInput(TextArea):
     ]
 
     def action_submit_message(self) -> None:
-        """Submit on Enter"""
-        app = self.app
-        if hasattr(app, 'submit_chat_message'):
-            asyncio.create_task(app.submit_chat_message())
+        """Submits the chat message when the Enter key is pressed."""
+        if hasattr(self.app, 'submit_chat_message'):
+            asyncio.create_task(self.app.submit_chat_message())
 
     def action_add_newline(self) -> None:
-        """Add a newline on Shift+Enter"""
+        """Inserts a newline character on Shift+Enter."""
         self.insert("\n")
 
     def action_show_documents(self) -> None:
-        """Forward Ctrl+D to app's document manager action"""
-        app = self.app
-        try:
-            if hasattr(app, 'action_show_documents'):
-                app.action_show_documents()
-        except Exception:
-            pass
+        """Forwards the 'show_documents' action to the main app."""
+        if hasattr(self.app, 'action_show_documents'):
+            self.app.action_show_documents()
 
     def action_toggle_palette(self) -> None:
-        """Forward Ctrl+/ to app's command palette toggle"""
-        app = self.app
-        try:
-            if hasattr(app, 'action_toggle_palette'):
-                app.action_toggle_palette()
-        except Exception:
-            pass
+        """Forwards the 'toggle_palette' action to the main app."""
+        if hasattr(self.app, 'action_toggle_palette'):
+            self.app.action_toggle_palette()
 
 
 class SetupScreen(Screen):
-    """First-time setup screen for API key configuration"""
+    """
+    A screen for first-time setup, specifically for API key configuration.
+    """
 
     CSS = SETUP_SCREEN_CSS
     BINDINGS = [
@@ -80,34 +80,20 @@ class SetupScreen(Screen):
     ]
 
     def compose(self) -> ComposeResult:
+        """Composes the UI for the setup screen."""
         with Container(id="setup-container"):
             yield Static("[bold]Welcome to DocPixie![/bold]", classes="title")
-            yield Static(
-                "DocPixie needs an OpenRouter API key to work with documents.",
-                classes="setup-text",
-            )
-            yield Static(
-                "Get your API key from: https://openrouter.ai/keys",
-                classes="setup-text",
-            )
-            yield Input(
-                placeholder="Enter your OpenRouter API key...",
-                id="api-input",
-                password=True,
-            )
-            yield Static(
-                "Press Enter to confirm • Press Esc to quit (only if key empty)",
-                id="setup-hint",
-            )
+            yield Static("DocPixie needs an OpenRouter API key to work with documents.", classes="setup-text")
+            yield Static("Get your API key from: https://openrouter.ai/keys", classes="setup-text")
+            yield Input(placeholder="Enter your OpenRouter API key...", id="api-input", password=True)
+            yield Static("Press Enter to confirm • Press Esc to quit (only if key empty)", id="setup-hint")
 
     async def on_mount(self) -> None:
-        # Focus the input when screen shows
-        try:
-            self.query_one("#api-input", Input).focus()
-        except Exception:
-            pass
+        """Called when the screen is mounted."""
+        self.query_one("#api-input", Input).focus()
 
     def action_confirm(self) -> None:
+        """Confirms and saves the entered API key."""
         api_input = self.query_one("#api-input", Input)
         api_key = api_input.value.strip()
 
@@ -115,28 +101,20 @@ class SetupScreen(Screen):
             api_input.placeholder = "API key cannot be empty!"
             return
 
-        # Save API key
-        config_manager = get_config_manager()
-        config_manager.set_api_key(api_key)
-
-        # Return to main app and initialize
+        get_config_manager().set_api_key(api_key)
         self.app.pop_screen()
         asyncio.create_task(self.app.docpixie_manager.initialize_docpixie())
 
     def action_quit_if_empty(self) -> None:
+        """Quits the application if the API key input is empty."""
         api_input = self.query_one("#api-input", Input)
         if not api_input.value.strip():
             self.app.exit()
         else:
-            # N only quits when empty; hint the user
-            try:
-                hint = self.query_one("#setup-hint", Static)
-                hint.update("Clear the key to quit with Esc, or press Enter to save.")
-            except Exception:
-                pass
+            self.query_one("#setup-hint", Static).update("Clear the key to quit with Esc, or press Enter to save.")
 
     async def on_input_submitted(self, event: Input.Submitted) -> None:
-        # Submit on Enter while focused in the input
+        """Handles the submission of the input field."""
         self.action_confirm()
 
 
@@ -147,10 +125,22 @@ class DocPixieTUI(
     ModelEventMixin,
     DocumentEventMixin
 ):
-    """Main DocPixie Terminal UI Application"""
+    """
+    The main DocPixie Terminal UI application class.
+
+    This class orchestrates the entire CLI, managing state, handling user
+    input, and displaying the chat interface.
+
+    Attributes:
+        docpixie: An optional instance of the `DocPixie` main class.
+        state_manager: Manages the application's state.
+        config_manager: Manages configuration settings.
+        command_handler: Handles user commands.
+        docpixie_manager: Manages the `DocPixie` instance and its operations.
+        task_display_manager: Manages the display of agent task updates.
+    """
 
     CSS = MAIN_APP_CSS
-
     BINDINGS = [
         ("ctrl+n", "new_conversation", "New Conversation"),
         ("ctrl+l", "show_conversations", "Conversations"),
@@ -161,6 +151,7 @@ class DocPixieTUI(
     ]
 
     def __init__(self):
+        """Initializes the DocPixieTUI application."""
         super().__init__()
         self.docpixie: Optional[DocPixie] = None
         self.state_manager = AppStateManager()
@@ -170,258 +161,155 @@ class DocPixieTUI(
         self.task_display_manager = TaskDisplayManager(self, self.state_manager)
 
     def compose(self) -> ComposeResult:
-        """Create the main UI layout"""
+        """Composes the main UI layout of the application."""
         yield Header(show_clock=True)
-
         with Container(id="chat-container"):
             yield ChatArea(id="chat-log")
-
             with Horizontal(id="status-bar"):
                 yield Label(self.state_manager.get_status_text(), id="status-label")
-
             with Horizontal(id="input-container"):
                 yield Static(">", id="prompt-indicator")
-                text_area = ChatInput(
-                    "",
-                    id="chat-input",
-                    language=None,
-                    tab_behavior="indent"
-                )
-                text_area.show_line_numbers = False
-                yield text_area
-
+                yield ChatInput("", id="chat-input", language=None, tab_behavior="indent", show_line_numbers=False)
             yield Label(self.state_manager.default_input_hint, id="input-hint")
-
-
         yield CommandPalette(id="command-palette")
-
         yield Footer()
 
-
     async def on_mount(self) -> None:
-        """Initialize the app when mounted"""
+        """Called when the application is mounted."""
         self.set_timer(0.1, self.deferred_init)
-        try:
-            self.call_after_refresh(
-                lambda: self.query_one("#chat-input", ChatInput).focus()
-            )
-        except Exception:
-            pass
+        self.call_after_refresh(lambda: self.query_one("#chat-input", ChatInput).focus())
 
     async def deferred_init(self) -> None:
-        """Deferred initialization to allow UI to render"""
+        """Performs deferred initialization after the UI has been rendered."""
         if not self.config_manager.has_api_key():
             await self.push_screen(SetupScreen())
         else:
             await self.docpixie_manager.initialize_docpixie()
 
-
-
-
-
-
     def show_welcome_message(self) -> None:
-        """Display welcome message and instructions"""
-        chat_log = self.query_one("#chat-log", ChatArea)
-
+        """Displays the welcome message and instructions."""
         from rich.panel import Panel
         from rich.align import Align
         from rich.text import Text
 
-        # Create colorful ASCII art using pyfiglet
-        ascii_art = Text()
         figlet_text = pyfiglet.figlet_format("DocPixie CLI", font="big")
-
-        # Define a pink-forward gradient (deep → light)
-        colors = [
-            "#ff4da6",  # deep pink
-            "#ff66b3",
-            "#ff80bf",
-            "#ff99cc",  # brand pink
-            "#ffb3d9",
-            "#ffcce6"   # light pink
-        ]
-
-        lines = figlet_text.split("\n")
-        for line in lines:
+        colors = ["#ff4da6", "#ff66b3", "#ff80bf", "#ff99cc", "#ffb3d9", "#ffcce6"]
+        ascii_art = Text()
+        for line in figlet_text.split("\n"):
             if line.strip():
                 colored_line = Text()
-                chars = list(line)
-                for i, char in enumerate(chars):
-                    if char != " " and char != "\n":
-                        color_index = (i * (len(colors) - 1)) // max(len(chars) - 1, 1)
-                        colored_line.append(char, style=colors[color_index] + " bold")
+                for i, char in enumerate(line):
+                    if char.strip():
+                        color_index = (i * (len(colors) - 1)) // max(len(line) - 1, 1)
+                        colored_line.append(char, style=f"{colors[color_index]} bold")
                     else:
                         colored_line.append(char)
-                ascii_art.append(colored_line)
-                ascii_art.append("\n")
+                ascii_art.append(colored_line).append("\n")
 
-        welcome_content = Text()
-        welcome_content.append("\n")
-        welcome_content.append(ascii_art)
-        welcome_content.append("\n\n")
-
+        welcome_content = Text("\n", justify="center").append(ascii_art).append("\n\n")
         if self.state_manager.indexed_documents:
             welcome_content.append(f"{len(self.state_manager.indexed_documents)} document(s) indexed and ready!\n\n", style="bold green")
         else:
-            welcome_content.append("No documents indexed yet\n", style="yellow")
-            welcome_content.append("Add PDFs to ./documents and type ", style="dim")
-            welcome_content.append(" to get started\n\n", style="dim")
+            welcome_content.append("No documents indexed yet\n", style="yellow").append("Add PDFs to ./documents and type ", style="dim").append("/index", style="bold cyan").append(" to get started\n\n", style="dim")
+        welcome_content.append("Start chatting with your documents or type ").append("/", style="bold cyan").append(" to see all commands")
 
-        welcome_content.append("Start chatting with your documents or type ", style="white")
-        welcome_content.append("/", style="bold cyan")
-        welcome_content.append(" to see all commands", style="white")
-
-        panel = Panel(
-            Align.center(welcome_content),
-            title="[bold #ff99cc]DocPixie[/]",
-            border_style="#ff99cc",
-            padding=(1, 2),
-            expand=False
-        )
-
-        chat_log.write(panel)
-        chat_log.add_static_text("\n")
-
+        self.query_one("#chat-log", ChatArea).write(Panel(
+            Align.center(welcome_content), title="[bold #ff99cc]DocPixie[/]", border_style="#ff99cc", padding=(1, 2)
+        ))
 
     async def submit_chat_message(self) -> None:
-        """Submit the chat message from the TextArea"""
+        """Submits the chat message from the input `TextArea`."""
         if self.state_manager.command_palette_active:
             command_palette = self.query_one("#command-palette", CommandPalette)
-            selected_command = command_palette.select_current_command()
-            if selected_command:
+            if selected_command := command_palette.select_current_command():
                 command_palette.hide()
                 self.state_manager.command_palette_active = False
-                text_area = self.query_one("#chat-input", ChatInput)
-                text_area.clear()
+                self.query_one("#chat-input", ChatInput).clear()
                 await self.handle_command(selected_command)
             return
 
         text_area = self.query_one("#chat-input", ChatInput)
-        user_input = text_area.text.strip()
-
-        if user_input:
+        if user_input := text_area.text.strip():
             text_area.clear()
             await self.submit_text(user_input)
 
-
     async def submit_text(self, user_input: str) -> None:
-        """Handle text submission from TextArea"""
-        if self.state_manager.processing:
-            return
-
-        chat_log = self.query_one("#chat-log", ChatArea)
-
-        if not user_input:
+        """Handles the submission of text from the input `TextArea`."""
+        if self.state_manager.processing or not user_input:
             return
 
         if self.state_manager.command_palette_active:
-            command_palette = self.query_one("#command-palette", CommandPalette)
-            command_palette.hide()
+            self.query_one("#command-palette", CommandPalette).hide()
             self.state_manager.command_palette_active = False
 
         if user_input.startswith("/"):
             await self.handle_command(user_input.lower())
             return
 
-        chat_log.add_user_message(user_input)
-
+        self.query_one("#chat-log", ChatArea).add_user_message(user_input)
         self.set_chat_input_enabled(False)
         try:
-            async def task_callback(event_type: str, data: Any):
-                def _update():
-                    try:
-                        self.task_display_manager.display_task_update(event_type, data)
-                    except Exception:
-                        pass
-                try:
-                    self.call_from_thread(_update)
-                except Exception:
-                    _update()
-
-            await self.docpixie_manager.process_query(user_input, task_callback)
+            await self.docpixie_manager.process_query(user_input, self._task_callback)
         finally:
             self.set_chat_input_enabled(True)
 
+    async def _task_callback(self, event_type: str, data: Any):
+        """A callback function to handle task updates from the agent."""
+        self.call_from_thread(self.task_display_manager.display_task_update, event_type, data)
+
     def set_chat_input_enabled(self, enabled: bool) -> None:
-        """Enable or disable the chat input and update hint text."""
-        try:
-            text_area = self.query_one("#chat-input", ChatInput)
-            hint = self.query_one("#input-hint", Label)
-        except Exception:
-            return
-
-        try:
-            text_area.disabled = not enabled
-        except Exception:
-            pass
-
+        """Enables or disables the chat input and updates the hint text."""
+        text_area = self.query_one("#chat-input", ChatInput)
+        hint = self.query_one("#input-hint", Label)
+        text_area.disabled = not enabled
         if enabled:
             hint.update(self.state_manager.default_input_hint)
-            try:
-                self.call_after_refresh(lambda: text_area.focus())
-            except Exception:
-                try:
-                    text_area.focus()
-                except Exception:
-                    pass
+            self.call_after_refresh(text_area.focus)
         else:
             hint.update("⏳ Agent is working… input disabled until response.")
 
-
-
-
-
-
-
-
     async def handle_command(self, command: str) -> None:
-        """Handle slash commands"""
+        """Handles the execution of slash commands."""
         await self.command_handler.handle_command(command)
 
-
-
     def action_quit(self) -> None:
-        """Quit the application"""
+        """Quits the application."""
         self.exit()
 
     def action_new_conversation(self) -> None:
-        """Start a new conversation"""
+        """Starts a new conversation."""
         asyncio.create_task(self.handle_command("/new"))
 
     def action_show_conversations(self) -> None:
-        """Show conversation list"""
+        """Shows the conversation list."""
         asyncio.create_task(self.handle_command("/conversations"))
 
     def action_show_models(self) -> None:
-        """Show model selector"""
+        """Shows the model selector."""
         asyncio.create_task(self.handle_command("/model"))
 
     def action_show_documents(self) -> None:
-        """Show document manager"""
+        """Shows the document manager."""
         asyncio.create_task(self.handle_command("/documents"))
 
     def action_toggle_palette(self) -> None:
-        """Toggle command palette"""
+        """Toggles the visibility of the command palette."""
         if self.state_manager.processing:
             return
         command_palette = self.query_one("#command-palette", CommandPalette)
         text_area = self.query_one("#chat-input", ChatInput)
-
+        self.state_manager.command_palette_active = not self.state_manager.command_palette_active
         if self.state_manager.command_palette_active:
-            command_palette.hide()
-            self.state_manager.command_palette_active = False
-        else:
             command_palette.show("/")
-            self.state_manager.command_palette_active = True
             text_area.text = "/"
             text_area.cursor_location = (0, 1)
+        else:
+            command_palette.hide()
 
 
 def main():
-    """Main entry point for Textual CLI"""
-    app = DocPixieTUI()
-    app.run()
+    """The main entry point for the Textual CLI."""
+    DocPixieTUI().run()
 
 
 if __name__ == "__main__":

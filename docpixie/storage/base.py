@@ -1,5 +1,9 @@
 """
-Base storage interface for documents
+Base storage interface for documents.
+
+This module defines the abstract base class for storage backends in DocPixie.
+It establishes a common interface for saving, retrieving, and managing
+documents and their associated data.
 """
 
 from abc import ABC, abstractmethod
@@ -12,172 +16,182 @@ logger = logging.getLogger(__name__)
 
 
 class BaseStorage(ABC):
-    """Base class for storage backends"""
-    
+    """
+    An abstract base class for storage backends.
+
+    This class defines the essential methods that any storage implementation
+    in DocPixie must provide. It ensures a consistent API for document
+    management, regardless of the underlying storage mechanism (e.g., local
+    filesystem, in-memory).
+    """
+
     @abstractmethod
     async def save_document(self, document: Document) -> str:
         """
-        Save a processed document
-        
+        Saves a processed document to the storage.
+
         Args:
-            document: Document to save
-            
+            document: The `Document` object to be saved.
+
         Returns:
-            Document ID
+            The unique ID of the saved document.
         """
         pass
-    
+
     @abstractmethod
     async def get_document(self, document_id: str) -> Optional[Document]:
         """
-        Retrieve a document by ID
-        
+        Retrieves a document by its unique ID.
+
         Args:
-            document_id: ID of document to retrieve
-            
+            document_id: The ID of the document to retrieve.
+
         Returns:
-            Document or None if not found
+            The `Document` object if found, otherwise `None`.
         """
         pass
-    
+
     @abstractmethod
     async def list_documents(self, limit: Optional[int] = None) -> List[Dict[str, Any]]:
         """
-        List all documents with metadata
-        
+        Lists all documents in the storage, returning their metadata.
+
         Args:
-            limit: Maximum number of documents to return
-            
+            limit: The maximum number of documents to return.
+
         Returns:
-            List of document metadata dicts
+            A list of dictionaries, where each dictionary represents the
+            metadata of a document.
         """
         pass
-    
+
     @abstractmethod
     async def delete_document(self, document_id: str) -> bool:
         """
-        Delete a document and its associated files
-        
+        Deletes a document and its associated files from the storage.
+
         Args:
-            document_id: ID of document to delete
-            
+            document_id: The ID of the document to delete.
+
         Returns:
-            True if deletion was successful
+            `True` if the deletion was successful, `False` otherwise.
         """
         pass
-    
+
     @abstractmethod
     async def document_exists(self, document_id: str) -> bool:
         """
-        Check if document exists
-        
+        Checks if a document with the given ID exists in the storage.
+
         Args:
-            document_id: Document ID to check
-            
+            document_id: The ID of the document to check.
+
         Returns:
-            True if document exists
+            `True` if the document exists, `False` otherwise.
         """
         pass
-    
+
     @abstractmethod
     async def get_document_summary(self, document_id: str) -> Optional[str]:
         """
-        Get document summary without loading full document
-        
+        Retrieves the summary of a document without loading the entire object.
+
         Args:
-            document_id: Document ID
-            
+            document_id: The ID of the document.
+
         Returns:
-            Document summary or None
+            The document summary as a string, or `None` if not found.
         """
         pass
-    
+
     @abstractmethod
     async def update_document_summary(self, document_id: str, summary: str) -> bool:
         """
-        Update document summary
-        
+        Updates the summary of a specific document.
+
         Args:
-            document_id: Document ID
-            summary: New summary text
-            
+            document_id: The ID of the document to update.
+            summary: The new summary text.
+
         Returns:
-            True if update was successful
+            `True` if the update was successful, `False` otherwise.
         """
         pass
-    
+
     @abstractmethod
     async def get_all_documents(self) -> List[Document]:
         """
-        Get all documents for agent processing
-        
+        Retrieves all documents from the storage.
+
+        This method is primarily intended for use by the RAG agent for
+        processing.
+
         Returns:
-            List of all documents in storage
+            A list of all `Document` objects in the storage.
         """
         pass
-    
+
     @abstractmethod
     async def get_all_pages(self) -> List[Page]:
         """
-        Get all pages from all documents for agent processing
-        
+        Retrieves all pages from all documents in the storage.
+
+        This method is primarily intended for use by the RAG agent.
+
         Returns:
-            List of all pages across all documents
+            A list of all `Page` objects across all documents.
         """
         pass
-    
+
     async def get_documents_by_ids(self, document_ids: List[str]) -> List[Document]:
         """
-        Get multiple documents by IDs
-        
+        Retrieves multiple documents based on a list of IDs.
+
         Args:
-            document_ids: List of document IDs
-            
+            document_ids: A list of document IDs to retrieve.
+
         Returns:
-            List of documents (may be fewer than requested if some not found)
+            A list of `Document` objects. This list may be smaller than the
+            input list if some documents are not found.
         """
-        documents = []
-        for doc_id in document_ids:
-            doc = await self.get_document(doc_id)
-            if doc:
-                documents.append(doc)
+        documents = [doc for doc_id in document_ids if (doc := await self.get_document(doc_id))]
         return documents
-    
+
     async def search_documents(self, query: str, limit: int = 10) -> List[Dict[str, Any]]:
         """
-        Simple text search in document names and summaries
-        Default implementation - subclasses can override for better search
-        
+        Performs a simple text search on document names and summaries.
+
+        This is a default implementation that can be overridden by subclasses
+        for more sophisticated search capabilities.
+
         Args:
-            query: Search query
-            limit: Maximum results
-            
+            query: The search query string.
+            limit: The maximum number of results to return.
+
         Returns:
-            List of matching document metadata
+            A list of matching document metadata dictionaries.
         """
         all_docs = await self.list_documents()
         matching_docs = []
         query_lower = query.lower()
-        
+
         for doc_meta in all_docs:
-            name_match = query_lower in doc_meta.get('name', '').lower()
-            summary_match = query_lower in doc_meta.get('summary', '').lower()
-            
-            if name_match or summary_match:
+            if any(query_lower in str(doc_meta.get(field, '')).lower() for field in ['name', 'summary']):
                 matching_docs.append(doc_meta)
             
             if len(matching_docs) >= limit:
                 break
-        
+
         return matching_docs
-    
+
     def get_storage_stats(self) -> Dict[str, Any]:
         """
-        Get storage statistics
-        Default implementation - subclasses can override
-        
+        Retrieves statistics about the storage backend.
+
+        This is a default implementation that can be overridden by subclasses.
+
         Returns:
-            Dictionary with storage statistics
+            A dictionary containing storage statistics.
         """
         return {
             'backend': self.__class__.__name__,
@@ -186,8 +200,21 @@ class BaseStorage(ABC):
 
 
 class StorageError(Exception):
-    """Exception raised by storage operations"""
-    
+    """
+    A custom exception raised for errors related to storage operations.
+
+    Attributes:
+        document_id: The ID of the document associated with the error, if
+            applicable.
+    """
+
     def __init__(self, message: str, document_id: Optional[str] = None):
+        """
+        Initializes the StorageError.
+
+        Args:
+            message: The error message.
+            document_id: The optional ID of the document being processed.
+        """
         self.document_id = document_id
         super().__init__(message)

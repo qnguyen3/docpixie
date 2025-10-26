@@ -1,5 +1,9 @@
 """
-State management for DocPixie CLI application
+State management for the DocPixie CLI application.
+
+This module provides the `AppStateManager` class, which centralizes the
+management of the application's state, including conversations, documents,
+and UI-related states.
 """
 
 from pathlib import Path
@@ -11,172 +15,166 @@ from .conversation_storage import ConversationStorage
 
 
 class AppStateManager:
-    """Manages application state including conversations, documents, and UI state"""
-    
+    """
+    Manages the application state, including conversations, documents, and UI state.
+
+    This class serves as a single source of truth for the application's state,
+    making it easier to manage and reason about the data and UI.
+
+    Attributes:
+        indexed_documents: A list of currently indexed documents.
+        conversation_history: A list of messages in the current conversation.
+        current_conversation_id: The ID of the active conversation.
+        documents_folder: The path to the folder where documents are stored.
+        processing: A boolean indicating if the app is currently processing a query.
+        command_palette_active: A boolean for the command palette's visibility.
+        partial_command: The partial command string for command palette filtering.
+        default_input_hint: The default hint text for the input area.
+        current_plan: The current task plan from the RAG agent.
+        completed_tasks: A set of completed task names.
+        config_manager: An instance of the `ConfigManager`.
+        conversation_storage: An instance of the `ConversationStorage`.
+    """
+
     def __init__(self):
+        """Initializes the `AppStateManager`."""
         self.indexed_documents: List[Document] = []
         self.conversation_history: List[ConversationMessage] = []
         self.current_conversation_id: Optional[str] = None
         self.documents_folder = Path("./documents")
         self.processing = False
-        
         self.command_palette_active = False
         self.partial_command = ""
-        self.default_input_hint = (
-            "Press / for commands • Shift+Enter: new line • Shift+Tab: switch panel"
-        )
-        
+        self.default_input_hint = "Press / for commands • Shift+Enter: new line • Shift+Tab: switch panel"
         self.current_plan: Optional[Any] = None
-        self.completed_tasks: Set = set()
-        
+        self.completed_tasks: Set[str] = set()
         self.config_manager = get_config_manager()
         self.conversation_storage = ConversationStorage()
-    
-    def get_status_text(self) -> str:
-        """Get current status bar text with emoji prefixes"""
-        text_model, vision_model = self.config_manager.get_models()
-        doc_count = len(self.indexed_documents)
 
+    def get_status_text(self) -> str:
+        """Generates the text for the status bar."""
+        text_model, vision_model = self.config_manager.get_models()
         segments = [
-            f"📄: {doc_count}",
+            f"📄: {len(self.indexed_documents)}",
             f"🧠: {text_model.split('/')[-1]}",
             f"👁️: {vision_model.split('/')[-1]}",
         ]
-
         if self.current_conversation_id:
-            conversations = self.conversation_storage.list_local_conversations()
-            current_conv = next(
-                (conv for conv in conversations if conv.id == self.current_conversation_id),
-                None,
-            )
-            if current_conv:
-                # Conversation name (truncate to 20 chars, add ellipsis if longer)
-                conv_name = current_conv.name[:20] + ("..." if len(current_conv.name) > 20 else "")
+            conv = next((c for c in self.conversation_storage.list_local_conversations() if c.id == self.current_conversation_id), None)
+            if conv:
+                conv_name = (conv.name[:20] + "...") if len(conv.name) > 20 else conv.name
                 segments.append(f"💬: {conv_name}")
-
-                # Total cost formatting
-                total_cost = getattr(current_conv, "total_cost", 0.0) or 0.0
-                if total_cost < 0.01:
-                    segments.append(f"💰: {total_cost:.6f}")
-                else:
-                    segments.append(f"💰: {total_cost:.4f}")
-
+                cost = getattr(conv, "total_cost", 0.0) or 0.0
+                segments.append(f"💰: {cost:.6f}" if cost < 0.01 else f"💰: {cost:.4f}")
         return " | ".join(segments)
-    
+
     def add_document(self, document: Document) -> None:
-        """Add a document to the indexed documents list"""
-        if not any(existing.id == document.id for existing in self.indexed_documents):
+        """Adds a document to the list of indexed documents."""
+        if not any(d.id == document.id for d in self.indexed_documents):
             self.indexed_documents.append(document)
-    
+
     def remove_document(self, document_id: str) -> bool:
-        """Remove a document from the indexed documents list"""
-        for doc in self.indexed_documents[:]:
-            if doc.id == document_id:
-                self.indexed_documents.remove(doc)
-                return True
-        return False
-    
+        """Removes a document from the list of indexed documents."""
+        initial_len = len(self.indexed_documents)
+        self.indexed_documents = [d for d in self.indexed_documents if d.id != document_id]
+        return len(self.indexed_documents) < initial_len
+
     def clear_documents(self) -> None:
-        """Clear all indexed documents"""
+        """Clears all indexed documents."""
         self.indexed_documents.clear()
-    
+
     def add_conversation_message(self, message: ConversationMessage) -> None:
-        """Add a message to conversation history"""
+        """Adds a message to the current conversation history."""
         self.conversation_history.append(message)
-    
+
     def limit_conversation_history(self, max_messages: int = 20) -> None:
-        """Limit conversation history to maximum number of messages"""
+        """Limits the conversation history to a maximum number of messages."""
         if len(self.conversation_history) > max_messages:
             self.conversation_history = self.conversation_history[-max_messages:]
-    
+
     def clear_conversation_history(self) -> None:
-        """Clear conversation history"""
-        self.conversation_history = []
-    
+        """Clears the current conversation history."""
+        self.conversation_history.clear()
+
     def set_current_conversation(self, conversation_id: Optional[str]) -> None:
-        """Set the current conversation ID"""
+        """Sets the ID of the current conversation."""
         self.current_conversation_id = conversation_id
-    
+
     def create_new_conversation(self) -> str:
-        """Create a new conversation and return its ID"""
+        """Creates a new conversation and returns its ID."""
         doc_ids = [doc.id for doc in self.indexed_documents]
         self.current_conversation_id = self.conversation_storage.create_new_conversation(doc_ids)
         self.conversation_history = []
         return self.current_conversation_id
-    
+
     def load_conversation(self, conversation_id: str) -> bool:
-        """Load a conversation by ID"""
-        result = self.conversation_storage.load_conversation(conversation_id)
-        if result:
-            metadata, messages = result
+        """Loads a conversation by its ID."""
+        if result := self.conversation_storage.load_conversation(conversation_id):
+            _, self.conversation_history = result
             self.current_conversation_id = conversation_id
-            self.conversation_history = messages
             return True
         return False
-    
+
     def save_current_conversation(self) -> None:
-        """Save the current conversation if it exists"""
+        """Saves the current conversation to storage."""
         if self.current_conversation_id and self.conversation_history:
-            doc_ids = [doc.id for doc in self.indexed_documents]
             self.conversation_storage.save_conversation(
-                self.current_conversation_id,
-                self.conversation_history,
-                doc_ids
+                self.current_conversation_id, self.conversation_history, [d.id for d in self.indexed_documents]
             )
-    
+
     def get_last_conversation_id(self) -> Optional[str]:
-        """Get the ID of the last conversation"""
+        """Gets the ID of the last active conversation."""
         return self.conversation_storage.get_last_conversation()
-    
+
     def set_processing(self, processing: bool) -> None:
-        """Set processing state"""
+        """Sets the application's processing state."""
         self.processing = processing
-    
+
     def is_processing(self) -> bool:
-        """Check if currently processing"""
+        """Checks if the application is currently processing."""
         return self.processing
-    
+
     def set_command_palette_active(self, active: bool) -> None:
-        """Set command palette active state"""
+        """Sets the active state of the command palette."""
         self.command_palette_active = active
-    
+
     def is_command_palette_active(self) -> bool:
-        """Check if command palette is active"""
+        """Checks if the command palette is active."""
         return self.command_palette_active
-    
+
     def set_partial_command(self, command: str) -> None:
-        """Set partial command text"""
+        """Sets the partial command text for filtering."""
         self.partial_command = command
-    
+
     def get_partial_command(self) -> str:
-        """Get partial command text"""
+        """Gets the partial command text."""
         return self.partial_command
-    
+
     def set_current_plan(self, plan: Optional[Any]) -> None:
-        """Set current task plan"""
+        """Sets the current task plan from the agent."""
         self.current_plan = plan
-    
+
     def get_current_plan(self) -> Optional[Any]:
-        """Get current task plan"""
+        """Gets the current task plan."""
         return self.current_plan
-    
+
     def clear_task_plan(self) -> None:
-        """Clear current task plan and completed tasks"""
+        """Clears the current task plan and completed tasks."""
         self.current_plan = None
         self.completed_tasks.clear()
-    
+
     def add_completed_task(self, task_name: str) -> None:
-        """Mark a task as completed"""
+        """Adds a task name to the set of completed tasks."""
         self.completed_tasks.add(task_name)
-    
+
     def get_completed_tasks(self) -> List[str]:
-        """Get list of completed task names"""
+        """Gets a list of completed task names."""
         return list(self.completed_tasks)
-    
+
     def has_documents(self) -> bool:
-        """Check if any documents are indexed"""
-        return len(self.indexed_documents) > 0
-    
+        """Checks if there are any indexed documents."""
+        return bool(self.indexed_documents)
+
     def has_conversation_history(self) -> bool:
-        """Check if conversation history exists"""
-        return len(self.conversation_history) > 0
+        """Checks if there is any conversation history."""
+        return bool(self.conversation_history)

@@ -1,5 +1,9 @@
 """
-Event handling mixins for DocPixie CLI
+Event handling mixins for the DocPixie CLI.
+
+This module defines several mixin classes that encapsulate the logic for
+handling different types of events within the Textual application, such as
+command, conversation, model, and document-related events.
 """
 
 from typing import TYPE_CHECKING
@@ -17,186 +21,127 @@ if TYPE_CHECKING:
 
 
 class CommandEventMixin:
-    """Handles command palette and text input events"""
+    """A mixin for handling command palette and text input events."""
 
     async def on_text_area_changed(self: 'DocPixieTUI', event: TextArea.Changed) -> None:
-        """Handle text area changes for command palette"""
+        """Handles changes in the text area to show/hide the command palette."""
         if event.text_area.id != "chat-input":
             return
-
-        lines = event.text_area.text.split('\\n')
-        if lines:
-            current_line = lines[-1] if lines else ""
-
-            if current_line.startswith("/"):
-                command_palette = self.query_one("#command-palette", CommandPalette)
-                if not self.state_manager.command_palette_active:
-                    self.state_manager.command_palette_active = True
-                    command_palette.show(current_line)
-                else:
-                    command_palette.update_filter(current_line)
+        current_line = event.text_area.text.split('\n')[-1]
+        command_palette = self.query_one("#command-palette", CommandPalette)
+        if current_line.startswith("/"):
+            if not self.state_manager.command_palette_active:
+                self.state_manager.command_palette_active = True
+                command_palette.show(current_line)
             else:
-                if self.state_manager.command_palette_active:
-                    command_palette = self.query_one("#command-palette", CommandPalette)
-                    command_palette.hide()
-                    self.state_manager.command_palette_active = False
+                command_palette.update_filter(current_line)
+        elif self.state_manager.command_palette_active:
+            command_palette.hide()
+            self.state_manager.command_palette_active = False
 
     async def on_key(self: 'DocPixieTUI', event: events.Key) -> None:
-        """Handle key events for command palette navigation"""
+        """Handles key events for command palette navigation."""
         if self.state_manager.command_palette_active:
             command_palette = self.query_one("#command-palette", CommandPalette)
-
-            if event.key == "escape":
-                command_palette.hide()
-                self.state_manager.command_palette_active = False
-                text_area = self.query_one("#chat-input")
-                text_area.clear()
+            if event.key in ("up", "down", "escape", "tab"):
                 event.prevent_default()
-
-            elif event.key == "up":
-                command_palette.move_selection_up()
-                event.prevent_default()
-
-            elif event.key == "down":
-                command_palette.move_selection_down()
-                event.prevent_default()
-
-            elif event.key == "tab":
-                selected = command_palette.get_selected_command()
-                if selected:
-                    text_area = self.query_one("#chat-input")
-                    text_area.text = selected.command
-                    text_area.cursor_location = (0, len(selected.command))
-                event.prevent_default()
+                if event.key == "up":
+                    command_palette.move_selection_up()
+                elif event.key == "down":
+                    command_palette.move_selection_down()
+                elif event.key == "escape":
+                    command_palette.hide()
+                    self.state_manager.command_palette_active = False
+                    self.query_one("#chat-input").clear()
+                elif event.key == "tab":
+                    if selected := command_palette.get_selected_command():
+                        text_area = self.query_one("#chat-input")
+                        text_area.text = selected.command
+                        text_area.cursor_location = (0, len(selected.command))
 
     async def on_command_selected(self: 'DocPixieTUI', event: CommandSelected) -> None:
-        """Handle command selection from palette"""
-        command_palette = self.query_one("#command-palette", CommandPalette)
-        command_palette.hide()
+        """Handles a command selection from the palette."""
+        self.query_one("#command-palette", CommandPalette).hide()
         self.state_manager.command_palette_active = False
-
-        text_area = self.query_one("#chat-input")
-        text_area.clear()
-
+        self.query_one("#chat-input").clear()
         await self.handle_command(event.command)
 
     async def on_command_auto_complete(self: 'DocPixieTUI', event: CommandAutoComplete) -> None:
-        """Handle command auto-completion"""
+        """Handles a command auto-completion event."""
         text_area = self.query_one("#chat-input")
         text_area.text = event.command
         text_area.cursor_location = (0, len(event.command))
 
 
 class ConversationEventMixin:
-    """Handles conversation-related events"""
+    """A mixin for handling conversation-related events."""
 
     async def on_conversation_selected(self: 'DocPixieTUI', event: ConversationSelected) -> None:
-        """Handle conversation selection from dialog"""
-        chat_log = self.query_one("#chat-log", ChatArea)
-
+        """Handles a conversation selection from the dialog."""
         if event.conversation_id == "new":
             await self.handle_command("/new")
             return
-
+        chat_log = self.query_one("#chat-log", ChatArea)
         try:
             self.state_manager.save_current_conversation()
-
             if self.state_manager.load_conversation(event.conversation_id):
-                conversations = self.state_manager.conversation_storage.list_local_conversations()
-                metadata = next(
-                    (conv for conv in conversations if conv.id == event.conversation_id),
-                    None
-                )
-
                 chat_log.clear()
-
                 for msg in self.state_manager.conversation_history:
-                    if msg.role == "user":
-                        chat_log.add_user_message(msg.content)
-                    else:
-                        chat_log.add_assistant_message(msg.content)
-
-                status_label = self.query_one("#status-label", Label)
-                status_label.update(self.state_manager.get_status_text())
-
-                conv_name = metadata.name if metadata else "Unknown"
+                    (chat_log.add_user_message if msg.role == "user" else chat_log.add_assistant_message)(msg.content)
+                self.query_one("#status-label", Label).update(self.state_manager.get_status_text())
+                conv_name = next((c.name for c in self.state_manager.conversation_storage.list_local_conversations() if c.id == event.conversation_id), "Unknown")
                 chat_log.write(f"[green bold]●[/green bold] Loaded conversation: {conv_name}\n\n")
             else:
                 chat_log.write("[red bold]●[/red bold] Failed to load conversation\n\n")
-
         except Exception as e:
             chat_log.write(f"[red bold]●[/red bold] Error loading conversation: {e}\n\n")
 
     async def on_conversation_deleted(self: 'DocPixieTUI', event: ConversationDeleted) -> None:
-        """Handle conversation deletion"""
-        chat_log = self.query_one("#chat-log", ChatArea)
-        chat_log.write("[green bold]●[/green bold] Conversation deleted\n\n")
+        """Handles a conversation deletion event."""
+        self.query_one("#chat-log", ChatArea).write("[green bold]●[/green bold] Conversation deleted\n\n")
 
 
 class ModelEventMixin:
-    """Handles model selection events"""
+    """A mixin for handling model selection events."""
 
     async def on_model_selected(self: 'DocPixieTUI', event: ModelSelected) -> None:
-        """Handle model selection"""
+        """Handles a model selection event."""
         chat_log = self.query_one("#chat-log", ChatArea)
-
+        model_changed = False
         if event.old_text_model and event.text_model != event.old_text_model:
             chat_log.write(f"[green bold]●[/green bold] Action model switched to {event.text_model}\n\n")
-            await self.docpixie_manager.switch_models()
-        elif event.old_vision_model and event.vision_model != event.old_vision_model:
+            model_changed = True
+        if event.old_vision_model and event.vision_model != event.old_vision_model:
             chat_log.write(f"[green bold]●[/green bold] Vision model switched to {event.vision_model}\n\n")
+            model_changed = True
+        if model_changed:
             await self.docpixie_manager.switch_models()
         else:
             chat_log.write("[dim]No model changes made[/dim]\n\n")
-
-        status_label = self.query_one("#status-label", Label)
-        status_label.update(self.state_manager.get_status_text())
+        self.query_one("#status-label", Label).update(self.state_manager.get_status_text())
 
 
 class DocumentEventMixin:
-    """Handles document management events"""
+    """A mixin for handling document management events."""
 
     async def on_document_removed(self: 'DocPixieTUI', event: DocumentRemoved) -> None:
-        """Handle document removal"""
+        """Handles a document removal event."""
         chat_log = self.query_one("#chat-log", ChatArea)
-
-        removed_count = 0
+        removed_count = sum(1 for doc_id in event.document_ids if self.state_manager.remove_document(doc_id))
         for doc_id in event.document_ids:
-            if self.state_manager.remove_document(doc_id):
-                removed_count += 1
-
-                if self.docpixie:
-                    try:
-                        success = self.docpixie_manager.delete_document_sync(doc_id)
-                        if not success:
-                            doc_name = f"Document {doc_id}"  # Fallback name
-                            chat_log.write(f"[warning]Warning: Could not delete {doc_name} from storage[/warning]\n")
-                    except Exception as e:
-                        doc_name = f"Document {doc_id}"  # Fallback name
-                        chat_log.write(f"[error]Error deleting {doc_name}: {e}[/error]\n")
-
-        if removed_count == 1:
-            chat_log.write(f"[green bold]●[/green bold] Removed 1 document from index\n\n")
-        else:
-            chat_log.write(f"[green bold]●[/green bold] Removed {removed_count} documents from index\n\n")
-
-        status_label = self.query_one("#status-label", Label)
-        status_label.update(self.state_manager.get_status_text())
+            try:
+                if self.docpixie and not self.docpixie_manager.delete_document_sync(doc_id):
+                    chat_log.write(f"[warning]Warning: Could not delete Document {doc_id} from storage[/warning]\n")
+            except Exception as e:
+                chat_log.write(f"[error]Error deleting Document {doc_id}: {e}[/error]\n")
+        chat_log.write(f"[green bold]●[/green bold] Removed {removed_count} document(s) from index\n\n")
+        self.query_one("#status-label", Label).update(self.state_manager.get_status_text())
 
     async def on_documents_indexed(self: 'DocPixieTUI', event: DocumentsIndexed) -> None:
-        """Handle documents being indexed"""
+        """Handles a documents indexed event."""
         chat_log = self.query_one("#chat-log", ChatArea)
-
-        indexed_count = 0
+        indexed_count = sum(1 for doc in event.documents if not any(d.id == doc.id for d in self.state_manager.indexed_documents))
         for doc in event.documents:
-            if not any(existing.id == doc.id for existing in self.state_manager.indexed_documents):
-                self.state_manager.add_document(doc)
-                indexed_count += 1
-
-        if indexed_count == 1:
-            chat_log.write(f"[green bold]●[/green bold] Successfully indexed 1 document\n\n")
-        else:
-            chat_log.write(f"[green bold]●[/green bold] Successfully indexed {indexed_count} documents\n\n")
-
-        status_label = self.query_one("#status-label", Label)
-        status_label.update(self.state_manager.get_status_text())
+            self.state_manager.add_document(doc)
+        chat_log.write(f"[green bold]●[/green bold] Successfully indexed {indexed_count} document(s)\n\n")
+        self.query_one("#status-label", Label).update(self.state_manager.get_status_text())

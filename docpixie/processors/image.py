@@ -1,6 +1,9 @@
 """
-Image processor for direct image files
-Handles JPG, PNG, WebP, and other image formats
+Image processor for direct image files.
+
+This module provides a processor for handling various image formats, such as
+JPG, PNG, and WebP. It processes a single image file into a one-page
+`Document` object.
 """
 
 import asyncio
@@ -20,95 +23,101 @@ logger = logging.getLogger(__name__)
 
 
 class ImageProcessor(BaseProcessor):
-    """Processor for image files"""
-    
+    """
+    A processor for handling various image file formats.
+
+    This class implements the `BaseProcessor` interface to process image files.
+    It converts a single image into a one-page `Document`, optimizing the image
+    for storage and analysis by converting it to JPEG, resizing if necessary,
+    and handling transparency.
+
+    Attributes:
+        SUPPORTED_EXTENSIONS: A list of supported image file extensions.
+        temp_dir: The temporary directory used for storing processed images.
+    """
+
     SUPPORTED_EXTENSIONS = ['.jpg', '.jpeg', '.png', '.webp', '.bmp', '.tiff', '.tif']
-    
+
     def __init__(self, config: DocPixieConfig):
+        """
+        Initializes the ImageProcessor.
+
+        Args:
+            config: The DocPixie configuration object.
+        """
         super().__init__(config)
         self.temp_dir = None
-    
+
     def supports(self, file_path: str) -> bool:
-        """Check if file is a supported image format"""
+        """Checks if the given file is a supported image format."""
         return Path(file_path).suffix.lower() in self.SUPPORTED_EXTENSIONS
-    
+
     def get_supported_extensions(self) -> List[str]:
-        """Get supported file extensions"""
+        """Returns the list of supported image file extensions."""
         return self.SUPPORTED_EXTENSIONS.copy()
-    
+
     async def process(self, file_path: str, document_id: Optional[str] = None) -> Document:
         """
-        Process image file into a single-page document
-        
+        Processes an image file into a single-page `Document`.
+
         Args:
-            file_path: Path to image file
-            document_id: Optional custom document ID
-            
+            file_path: The path to the image file.
+            document_id: An optional custom ID for the document.
+
         Returns:
-            Document with single page
+            A `Document` object containing a single page representing the image.
+
+        Raises:
+            ProcessingError: If the image processing fails.
         """
         self._validate_file(file_path)
         logger.info(f"Processing image: {file_path}")
-        
+
         try:
-            # Create temporary directory for processed image
             self.temp_dir = tempfile.mkdtemp(prefix="docpixie_img_")
-            
-            # Process image in thread pool
-            page = await asyncio.get_event_loop().run_in_executor(
-                None,
-                self._process_image_sync,
-                file_path
-            )
-            
-            # Create document with single page
+            page = await asyncio.to_thread(self._process_image_sync, file_path)
             document = self._create_document(file_path, [page], document_id)
             document.status = DocumentStatus.COMPLETED
-            
-            # Update page with document info
             for page in document.pages:
                 page.document_name = document.name
                 page.document_id = document.id
-            
             logger.info(f"Successfully processed image: {file_path}")
             return document
-            
+
         except Exception as e:
             logger.error(f"Failed to process image {file_path}: {e}")
-            # Clean up temp directory on error
             if self.temp_dir and os.path.exists(self.temp_dir):
                 import shutil
                 shutil.rmtree(self.temp_dir, ignore_errors=True)
             raise ProcessingError(f"Image processing failed: {e}", file_path)
-    
+
     def _process_image_sync(self, file_path: str) -> Page:
-        """Synchronous image processing"""
+        """
+        Performs the synchronous processing of the image file.
+
+        Args:
+            file_path: The path to the image file.
+
+        Returns:
+            A `Page` object representing the processed image.
+
+        Raises:
+            ProcessingError: If the image cannot be identified or processed.
+        """
         try:
-            # Open and process image
             with Image.open(file_path) as img:
-                # Get original dimensions
                 original_width, original_height = img.size
-                
-                # Optimize image
                 optimized_img = self._optimize_image(img)
-                
-                # Save optimized image
-                output_filename = "page_001.jpg"
-                output_path = os.path.join(self.temp_dir, output_filename)
-                
+
+                output_path = os.path.join(self.temp_dir, "page_001.jpg")
                 optimized_img.save(
-                    output_path,
-                    'JPEG',
-                    quality=self.config.jpeg_quality,
-                    optimize=True
+                    output_path, 'JPEG', quality=self.config.jpeg_quality, optimize=True
                 )
-                
-                # Get final image dimensions and file size
+
                 final_width, final_height = optimized_img.size
                 file_size = os.path.getsize(output_path)
-                
-                # Create page object
-                page = Page(
+
+                return Page(
                     page_number=1,
                     image_path=output_path,
                     metadata={
@@ -120,68 +129,77 @@ class ImageProcessor(BaseProcessor):
                         'original_format': img.format
                     }
                 )
-                
-                return page
-                
         except Image.UnidentifiedImageError as e:
             raise ProcessingError(f"Unrecognized image format: {e}", file_path)
         except Exception as e:
             raise ProcessingError(f"Failed to process image: {e}", file_path)
-    
+
     def _optimize_image(self, img: Image.Image) -> Image.Image:
         """
-        Optimize image for storage and processing
-        Same logic as PDF processor
+        Optimizes an image for storage and processing.
+
+        This involves converting the image to RGB, handling transparency, and
+        resizing if it exceeds the configured maximum dimensions.
+
+        Args:
+            img: The PIL `Image` object to optimize.
+
+        Returns:
+            The optimized PIL `Image` object.
         """
-        # Convert to RGB if necessary
-        if img.mode in ('RGBA', 'LA', 'P'):
-            # Create white background for transparency
-            rgb_img = Image.new('RGB', img.size, (255, 255, 255))
-            if img.mode == 'RGBA':
-                rgb_img.paste(img, mask=img.split()[-1])  # Use alpha channel as mask
-            elif img.mode == 'P' and 'transparency' in img.info:
-                # Handle palette mode with transparency
-                img = img.convert('RGBA')
-                rgb_img.paste(img, mask=img.split()[-1])
+        if img.mode != 'RGB':
+            if img.mode in ('RGBA', 'LA', 'P'):
+                rgb_img = Image.new('RGB', img.size, (255, 255, 255))
+                if img.mode == 'RGBA' or (img.mode == 'P' and 'transparency' in img.info):
+                    img = img.convert('RGBA')
+                    rgb_img.paste(img, mask=img.split()[-1])
+                else:
+                    rgb_img.paste(img)
+                img = rgb_img
             else:
-                rgb_img.paste(img)
-            img = rgb_img
-        elif img.mode != 'RGB':
-            img = img.convert('RGB')
-        
-        # Resize if image is too large
+                img = img.convert('RGB')
+
         max_width, max_height = self.config.pdf_max_image_size
         if img.width > max_width or img.height > max_height:
-            # Calculate new size maintaining aspect ratio
             ratio = min(max_width / img.width, max_height / img.height)
-            new_width = int(img.width * ratio)
-            new_height = int(img.height * ratio)
-            
-            img = img.resize((new_width, new_height), Image.Resampling.LANCZOS)
-            logger.debug(f"Resized image to {new_width}x{new_height}")
-        
+            new_size = (int(img.width * ratio), int(img.height * ratio))
+            img = img.resize(new_size, Image.Resampling.LANCZOS)
+            logger.debug(f"Resized image to {new_size[0]}x{new_size[1]}")
+
         return img
-    
+
     def create_thumbnail(self, image_path: str) -> str:
-        """Create thumbnail for quick page selection"""
+        """
+        Creates a thumbnail for an image.
+
+        Args:
+            image_path: The path to the image file.
+
+        Returns:
+            The path to the created thumbnail, or the original image path if
+            thumbnail creation fails.
+        """
         try:
             with Image.open(image_path) as img:
-                # Create thumbnail
                 thumbnail = img.copy()
                 thumbnail.thumbnail(self.config.thumbnail_size, Image.Resampling.LANCZOS)
-                
-                # Save thumbnail
                 thumb_path = image_path.replace('.jpg', '_thumb.jpg')
                 thumbnail.save(thumb_path, 'JPEG', quality=85, optimize=True)
-                
                 return thumb_path
-                
         except Exception as e:
             logger.error(f"Failed to create thumbnail for {image_path}: {e}")
-            return image_path  # Return original if thumbnail creation fails
-    
+            return image_path
+
     def get_image_metadata(self, file_path: str) -> dict:
-        """Extract image metadata"""
+        """
+        Extracts metadata from an image file.
+
+        Args:
+            file_path: The path to the image file.
+
+        Returns:
+            A dictionary containing image metadata.
+        """
         try:
             with Image.open(file_path) as img:
                 metadata = {
@@ -191,14 +209,9 @@ class ImageProcessor(BaseProcessor):
                     'height': img.height,
                     'has_transparency': img.mode in ('RGBA', 'LA') or 'transparency' in img.info
                 }
-                
-                # Add EXIF data if available
-                if hasattr(img, '_getexif') and img._getexif() is not None:
-                    exif = img._getexif()
+                if hasattr(img, '_getexif') and (exif := img._getexif()):
                     metadata['exif'] = exif
-                
                 return metadata
-                
         except Exception as e:
             logger.error(f"Failed to extract image metadata: {e}")
             return {}
